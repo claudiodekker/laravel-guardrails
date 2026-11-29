@@ -99,10 +99,12 @@ it('names the revision that holds a composer.json that is not valid JSON', funct
         return [$messages, rtrim($repository->git('rev-parse', '--short', 'HEAD'))];
     });
 
+    $error = PHP_VERSION_ID >= 80600 ? 'Syntax error near location 1:2' : 'Syntax error';
+
     expect($messages)->toBe([
-        'composer.json is not valid JSON: Syntax error',
-        'the staged composer.json is not valid JSON: Syntax error',
-        "composer.json at {$commit} is not valid JSON: Syntax error",
+        "composer.json is not valid JSON: {$error}",
+        "the staged composer.json is not valid JSON: {$error}",
+        "composer.json at {$commit} is not valid JSON: {$error}",
     ]);
 });
 
