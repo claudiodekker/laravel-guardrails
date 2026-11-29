@@ -55,9 +55,11 @@ it('stops with exit code 2 and names the commit whose composer.json is not valid
         return [rtrim($repository->git('rev-parse', '--short', 'HEAD')), $result];
     });
 
+    $error = PHP_VERSION_ID >= 80600 ? 'Syntax error near location 1:20' : 'Syntax error';
+
     expect($result->exitCode)->toBe(2)
         ->and($result->output)->toBe('')
-        ->and($result->errorOutput)->toBe("composer.json at {$head} is not valid JSON: Syntax error\n");
+        ->and($result->errorOutput)->toBe("composer.json at {$head} is not valid JSON: {$error}\n");
 });
 
 it('stops with exit code 2 and names the staged phpunit.xml that is not valid XML', function () {
