@@ -1,0 +1,27 @@
+name: Changelog
+
+on:
+  pull_request_target:
+    types: [closed]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  changelog:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: claudiodekker/changelog-updater@5a826c500ea3482619d47647c572eb15ee509970 # v2.2.0
