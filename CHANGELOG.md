@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+
+## [v1.5.0](https://github.com/claudiodekker/laravel-guardrails/releases/tag/v1.5.0) - 2026-11-29
+
 ### Added
 
 - Support PHP 8.6. The `php: ^8.3` constraint already allowed it, and CI now tests against it. ([#16](https://github.com/claudiodekker/laravel-guardrails/pull/16))
@@ -47,7 +50,7 @@
 ### Added
 
 - Add the `NoEmptyBraces` check. It flags an empty `{}` body on one line and asks for three lines instead: the `{`, an indented line holding only `//`, and the `}`. Closures and anonymous classes are left alone. The `laravel` and `opinionated` presets offer it, and apps that already have a `guardrails.php` turn it on by adding it there. ([#7](https://github.com/claudiodekker/laravel-guardrails/pull/7))
-- Add the opt-in `strict` preset for package code, with two new checks. `ClassesTaggedApiOrInternal` flags a class, interface, trait or enum whose docblock has neither `@api` nor `@internal`. `NoMixedTypes` flags `mixed` as a parameter, return or property type. Both cover `src` by default and take the folders they cover, such as `new NoMixedTypes(['app/Billing'])`. No other preset includes them, and the installer never pre-ticks `strict`. ([#8](https://github.com/claudiodekker/laravel-guardrails/pull/8))
+- Add the opt-in `strict` preset for package code, with two new checks. `ClassesTaggedApiOrInternal` flags a class, interface, trait or enum whose docblock has neither `@api` nor `@internal`. `NoMixedTypes` flags `mixed` as a parameter, return or property type. Both cover `src` by default and take the folders they cover, such as `new NoMixedTypes (['app/Billing'])`. No other preset includes them, and the installer never pre-ticks `strict`. ([#8](https://github.com/claudiodekker/laravel-guardrails/pull/8))
 
 
 ## [v1.1.0](https://github.com/claudiodekker/laravel-guardrails/releases/tag/v1.1.0) - 2026-10-22
