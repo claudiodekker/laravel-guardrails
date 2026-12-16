@@ -142,3 +142,59 @@ it('passes a write on the model that is re-read under a lock on every path to it
     'after a re-read without a lock' => '$holiday = Holiday::find($holiday->id); $holiday = Holiday::lockForUpdate()->findOrFail($holiday->id);',
     'in the condition of an if' => 'if (! $holiday = Holiday::lockForUpdate()->find($holiday->id)) { return; }',
 ]);
+
+it('fails a write in a loop on a copy that the loop may give a value read without a lock', function (string $loop) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class UpdateHoliday
+        {
+            public function handle(Holiday \$holiday, array \$attributes, bool \$force): void
+            {
+                DB::transaction(function () use (\$holiday, \$attributes, \$force) {
+                    \$copy = Holiday::lockForUpdate()->findOrFail(\$holiday->id);
+                    {$loop}
+                });
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([14]);
+})->with([
+    'a re-read without a lock after it in a foreach' => 'foreach ([1, 2] as $day) { $copy->update($attributes); $copy = Holiday::find($holiday->id); }',
+    'the handed model after it in a while' => 'while ($force) { $copy->update($attributes); $copy = $holiday; }',
+    'the handed model after it in a do-while' => 'do { $copy->update($attributes); $copy = $holiday; } while ($force);',
+    'the handed model after it in a for' => 'for ($day = 0; $day < 2; $day++) { $copy->update($attributes); $copy = $holiday; }',
+    'the handed model before a loop that re-reads under a lock after it' => '$copy = $holiday; while ($force) { $copy->update($attributes); $copy = Holiday::lockForUpdate()->findOrFail($holiday->id); }',
+]);
+
+it('passes a write in a loop on a copy that the loop re-reads under a lock', function (string $loop) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class UpdateHoliday
+        {
+            public function handle(Holiday \$holiday, array \$attributes, bool \$force): void
+            {
+                DB::transaction(function () use (\$holiday, \$attributes, \$force) {
+                    \$copy = Holiday::lockForUpdate()->findOrFail(\$holiday->id);
+                    {$loop}
+                });
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'a locked re-read after it in a while' => 'while ($force) { $copy->update($attributes); $copy = Holiday::lockForUpdate()->findOrFail($holiday->id); }',
+]);

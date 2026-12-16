@@ -19,6 +19,7 @@ use PhpParser\Node\MatchArm;
 use PhpParser\Node\Stmt\Case_;
 use PhpParser\Node\Stmt\Catch_;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Do_;
 use PhpParser\Node\Stmt\Else_;
 use PhpParser\Node\Stmt\ElseIf_;
 use PhpParser\Node\Stmt\For_;
@@ -42,7 +43,7 @@ trait TracesAssignments
     {
         $values = [];
 
-        foreach (array_reverse($this->assignmentsBefore($method, $write, $variable)) as $assignment) {
+        foreach (array_reverse($this->assignmentsReaching($method, $write, $variable)) as $assignment) {
             $values[] = $assignment->expr;
 
             if ($this->alwaysRunsBefore($method, $assignment, $write)) {
@@ -54,23 +55,30 @@ trait TracesAssignments
     }
 
     /**
-     * Get the assignments to the variable that start before the write, in the order they are written.
+     * Get the assignments to the variable that may reach the write, in the order they are written.
+     *
+     * An assignment reaches the write when it starts before it, or follows it in a loop around both.
      *
      * @return list<Assign>
      */
-    protected function assignmentsBefore(ClassMethod $method, Expr $write, string $variable): array
+    protected function assignmentsReaching(ClassMethod $method, Expr $write, string $variable): array
     {
         return array_values(array_filter(
             (new NodeFinder)->findInstanceOf($method->stmts ?? [], Assign::class),
-            fn (Assign $assign): bool => $this->variableName($assign->var) === $variable && $assign->getStartFilePos() < $write->getStartFilePos(),
+            fn (Assign $assign): bool => $this->variableName($assign->var) === $variable
+                && ($assign->getStartFilePos() < $write->getStartFilePos() || $this->isRepeated($method, $assign, $write)),
         ));
     }
 
     /**
-     * Determine if the assignment runs on every path that reaches the write.
+     * Determine if the assignment runs before the write, on every path that reaches it.
      */
     protected function alwaysRunsBefore(ClassMethod $method, Assign $assignment, Expr $write): bool
     {
+        if ($assignment->getStartFilePos() > $write->getStartFilePos()) {
+            return false;
+        }
+
         foreach ((new NodeFinder)->find($method->stmts ?? [], fn (Node $node): bool => true) as $node) {
             foreach ($this->optionalParts($node) as $part) {
                 if ($this->isWithin($assignment, $part) && ! $this->isWithin($write, $part)) {
@@ -80,6 +88,31 @@ trait TracesAssignments
         }
 
         return true;
+    }
+
+    /**
+     * Determine if a loop holds both the assignment and the write, so the assignment reaches the write on the loop's next run.
+     */
+    protected function isRepeated(ClassMethod $method, Node $assignment, Expr $write): bool
+    {
+        foreach ((new NodeFinder)->find($method->stmts ?? [], $this->isLoop(...)) as $loop) {
+            if ($this->isWithin($assignment, [$loop]) && $this->isWithin($write, [$loop])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if the node is a loop.
+     */
+    protected function isLoop(Node $node): bool
+    {
+        return $node instanceof Do_
+            || $node instanceof For_
+            || $node instanceof Foreach_
+            || $node instanceof While_;
     }
 
     /**
