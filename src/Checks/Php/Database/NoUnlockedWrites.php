@@ -3,20 +3,18 @@
 namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database;
 
 use ClaudioDekker\LaravelGuardrails\Check;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTransactions;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignments;
 use ClaudioDekker\LaravelGuardrails\File;
 use ClaudioDekker\LaravelGuardrails\Kind;
 use ClaudioDekker\LaravelGuardrails\Violation;
-use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\ArrayItem;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Array_;
-use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\BinaryOp\Coalesce;
 use PhpParser\Node\Expr\CallLike;
-use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\Match_;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
@@ -24,20 +22,18 @@ use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Ternary;
-use PhpParser\Node\Identifier;
 use PhpParser\Node\MatchArm;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\Param;
 use PhpParser\Node\Stmt\ClassMethod;
-use PhpParser\Node\Stmt\Return_;
-use PhpParser\NodeFinder;
 
 /**
  * @api
  */
 class NoUnlockedWrites extends Check
 {
+    use FindsTransactions;
     use TracesAssignments;
 
     /**
@@ -345,35 +341,6 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the values the callback handed to the transaction returns.
-     *
-     * @return list<Expr>
-     */
-    protected function returned(CallLike $transaction): array
-    {
-        $argument = $transaction->getRawArgs()[0] ?? null;
-        $callback = $argument instanceof Arg ? $argument->value : null;
-
-        if ($callback instanceof ArrowFunction) {
-            return [$callback->expr];
-        }
-
-        if (! $callback instanceof Closure) {
-            return [];
-        }
-
-        $values = [];
-
-        foreach ((new NodeFinder)->findInstanceOf($callback->stmts, Return_::class) as $return) {
-            if ($return->expr !== null) {
-                $values[] = $return->expr;
-            }
-        }
-
-        return $values;
-    }
-
-    /**
      * Determine if the value is one of the named models or a copy of it: a value read through it, other than a replica, or a query that names it.
      *
      * @param  array<int, string>  $names
@@ -404,42 +371,6 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the write sits inside a call to transaction().
-     */
-    protected function isInTransaction(ClassMethod $method, Expr $write): bool
-    {
-        $finder = new NodeFinder;
-
-        foreach ($this->calls($method->stmts ?? []) as $call) {
-            if ($this->isTransaction($call) && $finder->findFirst($call, fn (Node $node): bool => $node === $write) !== null) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Determine if the call is a call to transaction().
-     */
-    protected function isTransaction(CallLike $call): bool
-    {
-        return $this->isMethodCall($call) && $this->methodName($call) === 'transaction';
-    }
-
-    /**
-     * Determine if the call is a call to a method, as opposed to a function or a constructor.
-     *
-     * @phpstan-assert-if-true MethodCall|NullsafeMethodCall|StaticCall $call
-     */
-    protected function isMethodCall(CallLike $call): bool
-    {
-        return $call instanceof MethodCall
-            || $call instanceof NullsafeMethodCall
-            || $call instanceof StaticCall;
-    }
-
-    /**
      * Determine if the expression is one of the named variables, or a property or method of one, such as $holiday->id.
      *
      * @param  array<int, string>  $names
@@ -455,25 +386,6 @@ class NoUnlockedWrites extends Check
         }
 
         return in_array($this->variableName($expr), $names, true);
-    }
-
-    /**
-     * Get the method calls among the nodes and inside them, in the order they are written.
-     *
-     * @param  array<Node>  $nodes
-     * @return list<MethodCall|NullsafeMethodCall|StaticCall>
-     */
-    protected function calls(array $nodes): array
-    {
-        $calls = [];
-
-        foreach ((new NodeFinder)->findInstanceOf($nodes, CallLike::class) as $call) {
-            if ($this->isMethodCall($call)) {
-                $calls[] = $call;
-            }
-        }
-
-        return $calls;
     }
 
     /**
@@ -529,14 +441,6 @@ class NoUnlockedWrites extends Check
         }
 
         return $expr;
-    }
-
-    /**
-     * Get the name of the method the call calls, or an empty string for a name given at runtime.
-     */
-    protected function methodName(MethodCall|NullsafeMethodCall|StaticCall $call): string
-    {
-        return $call->name instanceof Identifier ? $call->name->toString() : '';
     }
 
     /**
