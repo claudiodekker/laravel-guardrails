@@ -20,6 +20,11 @@ it('passes a locked write in a method of the same class only when every call to 
                 {$call};
             }
 
+            public function rename(Holiday \$holiday): void
+            {
+                DB::transaction(fn () => \$this->forward(\$holiday));
+            }
+
             protected function forward(Holiday \$holiday): void
             {
                 \$this->apply(\$holiday);
@@ -35,13 +40,43 @@ it('passes a locked write in a method of the same class only when every call to 
 
     expect($file->lines(new NoUnlockedWrites))->toBe($lines);
 })->with([
-    'a call outside a transaction' => ['$this->apply($holiday)', [23]],
+    'a call outside a transaction' => ['$this->apply($holiday)', [28]],
     'a call inside a transaction' => ['DB::transaction(fn () => $this->apply($holiday))', []],
-    'a static call outside a transaction' => ['static::apply($holiday)', [23]],
-    'a call inside and a call outside a transaction' => ['DB::transaction(fn () => $this->apply($holiday)); $this->apply($holiday)', [23]],
-    'a call through a helper called outside a transaction' => ['$this->forward($holiday)', [23]],
+    'a static call outside a transaction' => ['static::apply($holiday)', [28]],
+    'a call inside and a call outside a transaction' => ['DB::transaction(fn () => $this->apply($holiday)); $this->apply($holiday)', [28]],
+    'a call through a helper called outside a transaction' => ['$this->forward($holiday)', [28]],
     'a call through a helper called inside a transaction' => ['DB::transaction(fn () => $this->forward($holiday))', []],
     'a call inside a transaction and a method of another class outside one' => ['DB::transaction(fn () => $this->apply($holiday)); $holiday->apply()', []],
+]);
+
+it('fails a locked write in a method of the same class that the class never calls by name', function (string $call) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<PHP
+        <?php
+
+        namespace App\Http\Controllers;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class HolidayController
+        {
+            public function update(Holiday \$holiday): void
+            {
+                {$call};
+            }
+
+            protected function apply(Holiday \$holiday): void
+            {
+                \$locked = Holiday::query()->whereKey(\$holiday->id)->lockForUpdate()->firstOrFail();
+                \$locked->update(['name' => 'Easter']);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([18]);
+})->with([
+    'no call' => ['null'],
+    'a call only as a callable' => ["DB::transaction(fn () => call_user_func([\$this, 'apply'], \$holiday))"],
 ]);
 
 it('passes a locked write in a method of the same class that opens its own transaction', function () {
@@ -126,3 +161,47 @@ it('fails a write in a method of the same class on a copy it re-reads without a 
 
     expect($file->lines(new NoUnlockedWrites))->toBe([18]);
 });
+
+it('judges the methods of each class in a file apart from those of another class', function (string $first, string $second, array $lines) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<PHP
+        <?php
+
+        namespace App\Http\Controllers;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class HolidayController
+        {
+            public function update(Holiday \$holiday): void
+            {
+                DB::transaction(fn () => \$this->apply(\$holiday));
+            }
+
+            private function apply(Holiday \$holiday): void
+            {
+                \$locked = Holiday::query()->whereKey(\$holiday->id)->lockForUpdate()->firstOrFail();
+                \$locked->update(['name' => 'Easter']);
+            }
+        }
+
+        class HolidayArchiver
+        {
+            public function archive(Holiday \$holiday): void
+            {
+                {$first};
+            }
+
+            {$second} function apply(Holiday \$holiday): void
+            {
+                \$locked = Holiday::query()->whereKey(\$holiday->id)->lockForUpdate()->firstOrFail();
+                \$locked->update(['name' => 'Easter']);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe($lines);
+})->with([
+    'a public method of the same name outside a transaction' => ['null', 'public', [32]],
+    'a private method of the same name called outside a transaction' => ['$this->apply($holiday)', 'private', [32]],
+]);

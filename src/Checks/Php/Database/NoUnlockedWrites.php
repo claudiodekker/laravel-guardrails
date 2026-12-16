@@ -26,6 +26,7 @@ use PhpParser\Node\MatchArm;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\Param;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
 
 /**
@@ -107,7 +108,23 @@ class NoUnlockedWrites extends Check
      */
     protected function violations(File $file): array
     {
-        $methods = $file->findInstanceOf(ClassMethod::class);
+        $violations = [];
+
+        foreach ($file->findInstanceOf(ClassLike::class) as $class) {
+            array_push($violations, ...$this->violationsIn($class->getMethods()));
+        }
+
+        return $violations;
+    }
+
+    /**
+     * Get a violation at each unlocked write in the methods of one class.
+     *
+     * @param  list<ClassMethod>  $methods
+     * @return list<Violation>
+     */
+    protected function violationsIn(array $methods): array
+    {
         $writers = $this->writingPositions($methods);
         $helpers = $this->helpersInTransaction($methods);
         $violations = [];
@@ -133,7 +150,10 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the names of the non-public methods the class calls only inside a transaction, directly or through another such method.
+     * Get the names of the non-public methods the class calls only inside a transaction.
+     *
+     * A method the class never calls by name, directly or through other methods, has callers
+     * the check cannot see, so it counts as called outside one.
      *
      * @param  list<ClassMethod>  $methods
      * @return list<string>
@@ -148,38 +168,72 @@ class NoUnlockedWrites extends Check
             }
         }
 
-        do {
-            $before = $helpers;
-            $helpers = array_values(array_filter($helpers, fn (string $helper): bool => $this->isCalledInTransaction($methods, $helper, $helpers)));
-        } while ($helpers !== $before);
+        $outside = array_values(array_diff($helpers, $this->reached($methods)));
 
-        return $helpers;
+        do {
+            $before = $outside;
+
+            foreach ($methods as $method) {
+                if ($method->isPublic() || in_array($method->name->toString(), $outside, true)) {
+                    array_push($outside, ...$this->ownCalls($method, outsideTransaction: true));
+                }
+            }
+
+            $outside = array_values(array_unique(array_intersect($outside, $helpers)));
+            sort($outside);
+        } while ($outside !== $before);
+
+        return array_values(array_diff($helpers, $outside));
     }
 
     /**
-     * Determine if each call the class makes to the method sits inside a transaction or inside one of the helpers.
+     * Get the names of the methods the public methods call, directly or through other methods.
      *
      * @param  list<ClassMethod>  $methods
-     * @param  list<string>  $helpers
+     * @return list<string>
      */
-    protected function isCalledInTransaction(array $methods, string $called, array $helpers): bool
+    protected function reached(array $methods): array
     {
-        foreach ($methods as $method) {
-            if (in_array($method->name->toString(), $helpers, true)) {
+        $reached = [];
+
+        do {
+            $before = $reached;
+
+            foreach ($methods as $method) {
+                if ($method->isPublic() || in_array($method->name->toString(), $reached, true)) {
+                    array_push($reached, ...$this->ownCalls($method));
+                }
+            }
+
+            $reached = array_values(array_unique($reached));
+            sort($reached);
+        } while ($reached !== $before);
+
+        return $reached;
+    }
+
+    /**
+     * Get the names of the methods of its own class the method calls.
+     *
+     * @return list<string>
+     */
+    protected function ownCalls(ClassMethod $method, bool $outsideTransaction = false): array
+    {
+        $names = [];
+
+        foreach ($this->calls($method->stmts ?? []) as $call) {
+            if (! $this->isOwnCall($call)) {
                 continue;
             }
 
-            foreach ($this->calls($method->stmts ?? []) as $call) {
-                if ($this->isOwnCall($call)
-                    && $this->methodName($call) === $called
-                    && ! $this->isInTransaction($method, $call)
-                ) {
-                    return false;
-                }
+            if ($outsideTransaction && $this->isInTransaction($method, $call)) {
+                continue;
             }
+
+            $names[] = $this->methodName($call);
         }
 
-        return true;
+        return $names;
     }
 
     /**
