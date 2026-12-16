@@ -143,6 +143,90 @@ it('passes a write on the model that is re-read under a lock on every path to it
     'in the condition of an if' => 'if (! $holiday = Holiday::lockForUpdate()->find($holiday->id)) { return; }',
 ]);
 
+it('fails a write on a copy that another form of assignment gives a value read without a lock', function (string $read) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class UpdateHoliday
+        {
+            public function handle(Holiday \$holiday, array \$attributes): void
+            {
+                DB::transaction(function () use (\$holiday, \$attributes) {
+                    {$read}
+                    \$copy->update(\$attributes);
+                });
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([14]);
+})->with([
+    'destructuring' => '[$copy] = [Holiday::find($holiday->id)];',
+    'destructuring with list()' => 'list(, $copy) = [null, Holiday::find($holiday->id)];',
+    'a reference to the handed model' => '$copy = Holiday::lockForUpdate()->findOrFail($holiday->id); $copy = &$holiday;',
+    'a ??= with the handed model' => '$copy = null; $copy ??= $holiday;',
+    'a ??= with a re-read without a lock' => '$copy = null; $copy ??= Holiday::find($holiday->id);',
+    'a ??= that may keep the handed model' => '$copy = $holiday; $copy ??= Holiday::lockForUpdate()->findOrFail($holiday->id);',
+    'a chained assignment' => '$copy = $other = Holiday::find($holiday->id);',
+    'a foreach that may not run' => '$copy = $holiday; foreach (Holiday::query()->whereKey($holiday->id)->lockForUpdate()->get() as $copy) {}',
+]);
+
+it('passes a write on a copy that another form of assignment re-reads under a lock', function (string $read) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class UpdateHoliday
+        {
+            public function handle(Holiday \$holiday, array \$attributes): void
+            {
+                DB::transaction(function () use (\$holiday, \$attributes) {
+                    {$read}
+                    \$copy->update(\$attributes);
+                });
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'destructuring' => '[$copy] = [Holiday::lockForUpdate()->findOrFail($holiday->id)];',
+    'a ??= with a locked re-read' => '$copy = null; $copy ??= Holiday::lockForUpdate()->findOrFail($holiday->id);',
+    'a chained assignment' => '$copy = $other = Holiday::lockForUpdate()->findOrFail($holiday->id);',
+]);
+
+it('fails a write called on the assignment of a copy read without a lock', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<'PHP'
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class UpdateHoliday
+        {
+            public function handle(Holiday $holiday, array $attributes): void
+            {
+                DB::transaction(function () use ($holiday, $attributes) {
+                    ($copy = Holiday::find($holiday->id))->update($attributes);
+                });
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([13]);
+});
+
 it('fails a write in a loop on a copy that the loop may give a value read without a lock', function (string $loop) {
     $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
         <?php
@@ -171,6 +255,7 @@ it('fails a write in a loop on a copy that the loop may give a value read withou
     'the handed model after it in a do-while' => 'do { $copy->update($attributes); $copy = $holiday; } while ($force);',
     'the handed model after it in a for' => 'for ($day = 0; $day < 2; $day++) { $copy->update($attributes); $copy = $holiday; }',
     'the handed model before a loop that re-reads under a lock after it' => '$copy = $holiday; while ($force) { $copy->update($attributes); $copy = Holiday::lockForUpdate()->findOrFail($holiday->id); }',
+    'the handed model as the value of a foreach' => 'foreach ([$holiday] as $copy) { $copy->update($attributes); }',
 ]);
 
 it('passes a write in a loop on a copy that the loop re-reads under a lock', function (string $loop) {
@@ -197,4 +282,5 @@ it('passes a write in a loop on a copy that the loop re-reads under a lock', fun
     expect($file->lines(new NoUnlockedWrites))->toBe([]);
 })->with([
     'a locked re-read after it in a while' => 'while ($force) { $copy->update($attributes); $copy = Holiday::lockForUpdate()->findOrFail($holiday->id); }',
+    'a locked query as the value of a foreach' => 'foreach (Holiday::query()->whereKey($holiday->id)->lockForUpdate()->get() as $copy) { $copy->update($attributes); }',
 ]);

@@ -6,12 +6,15 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp\Coalesce as AssignCoalesce;
+use PhpParser\Node\Expr\AssignRef;
 use PhpParser\Node\Expr\BinaryOp\BooleanAnd;
 use PhpParser\Node\Expr\BinaryOp\BooleanOr;
 use PhpParser\Node\Expr\BinaryOp\Coalesce;
 use PhpParser\Node\Expr\BinaryOp\LogicalAnd;
 use PhpParser\Node\Expr\BinaryOp\LogicalOr;
 use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\List_;
 use PhpParser\Node\Expr\Match_;
 use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Expr\Variable;
@@ -43,8 +46,8 @@ trait TracesAssignments
     {
         $values = [];
 
-        foreach (array_reverse($this->assignmentsReaching($method, $write, $variable)) as $assignment) {
-            $values[] = $assignment->expr;
+        foreach (array_reverse($this->assignmentsReaching($method, $write, $variable)) as [$assignment, $value]) {
+            $values[] = $value;
 
             if ($this->alwaysRunsBefore($method, $assignment, $write)) {
                 return $values;
@@ -55,27 +58,80 @@ trait TracesAssignments
     }
 
     /**
-     * Get the assignments to the variable that may reach the write, in the order they are written.
+     * Get the assignments to the variable that may reach the write, with their values, in the order they are written.
      *
      * An assignment reaches the write when it starts before it, or follows it in a loop around both.
      *
-     * @return list<Assign>
+     * @return list<array{Node, Expr}>
      */
     protected function assignmentsReaching(ClassMethod $method, Expr $write, string $variable): array
     {
         return array_values(array_filter(
-            (new NodeFinder)->findInstanceOf($method->stmts ?? [], Assign::class),
-            fn (Assign $assign): bool => $this->variableName($assign->var) === $variable
-                && ($assign->getStartFilePos() < $write->getStartFilePos() || $this->isRepeated($method, $assign, $write)),
+            $this->assignments($method, $variable),
+            fn (array $assignment): bool => $assignment[0]->getStartFilePos() < $write->getStartFilePos() || $this->isRepeated($method, $assignment[0], $write),
         ));
     }
 
     /**
-     * Determine if the assignment runs before the write, on every path that reaches it.
+     * Get each assignment to the variable in the method, with the value it assigns.
+     *
+     * The node of a foreach is its value variable, and its value the list it walks.
+     *
+     * @return list<array{Node, Expr}>
      */
-    protected function alwaysRunsBefore(ClassMethod $method, Assign $assignment, Expr $write): bool
+    protected function assignments(ClassMethod $method, string $variable): array
     {
-        if ($assignment->getStartFilePos() > $write->getStartFilePos()) {
+        $assignments = [];
+
+        foreach ((new NodeFinder)->find($method->stmts ?? [], fn (Node $node): bool => true) as $node) {
+            if ($this->isAssignment($node) && $this->binds($node->var, $variable)) {
+                $assignments[] = [$node, $node->expr];
+            }
+
+            if ($node instanceof Foreach_ && $this->binds($node->valueVar, $variable)) {
+                $assignments[] = [$node->valueVar, $node->expr];
+            }
+        }
+
+        return $assignments;
+    }
+
+    /**
+     * Determine if the node gives the variable on its left a value.
+     *
+     * @phpstan-assert-if-true Assign|AssignCoalesce|AssignRef $node
+     */
+    protected function isAssignment(Node $node): bool
+    {
+        return $node instanceof Assign
+            || $node instanceof AssignCoalesce
+            || $node instanceof AssignRef;
+    }
+
+    /**
+     * Determine if assigning to the target gives the variable a value, directly or by destructuring.
+     */
+    protected function binds(Expr $target, string $variable): bool
+    {
+        if (! $target instanceof List_) {
+            return $this->variableName($target) === $variable;
+        }
+
+        foreach ($target->items as $item) {
+            if ($item !== null && $this->binds($item->value, $variable)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if the assignment always replaces the variable's value before the write, on every path that reaches it.
+     */
+    protected function alwaysRunsBefore(ClassMethod $method, Node $assignment, Expr $write): bool
+    {
+        if ($assignment instanceof AssignCoalesce || $assignment->getStartFilePos() > $write->getStartFilePos()) {
             return false;
         }
 
@@ -135,10 +191,10 @@ trait TracesAssignments
             $node instanceof Else_,
             $node instanceof ElseIf_,
             $node instanceof For_,
-            $node instanceof Foreach_,
             $node instanceof If_,
             $node instanceof TryCatch,
             $node instanceof While_ => [$node->stmts],
+            $node instanceof Foreach_ => [[$node->valueVar, ...$node->stmts]],
             $node instanceof Match_ => array_map(fn (MatchArm $arm): array => [$arm], $node->arms),
             $node instanceof Ternary => [array_filter([$node->if]), [$node->else]],
             default => [],

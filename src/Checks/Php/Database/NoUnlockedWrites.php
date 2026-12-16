@@ -9,8 +9,11 @@ use ClaudioDekker\LaravelGuardrails\Kind;
 use ClaudioDekker\LaravelGuardrails\Violation;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
+use PhpParser\Node\ArrayItem;
 use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\BinaryOp\Coalesce;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\Closure;
@@ -325,13 +328,15 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the values the expression may take: each branch of a ternary, a ?? or a match, or else the expression itself.
+     * Get the values the expression may take: each branch of a ternary, a ?? or a match, each item of an array, the value of an assignment, or else the expression itself.
      *
      * @return list<Expr>
      */
     protected function outcomes(Expr $value): array
     {
         return match (true) {
+            $value instanceof Array_ => array_merge(...array_map(fn (ArrayItem $item): array => $this->outcomes($item->value), $value->items)),
+            $value instanceof Assign => $this->outcomes($value->expr),
             $value instanceof Coalesce => [...$this->outcomes($value->left), ...$this->outcomes($value->right)],
             $value instanceof Match_ => array_merge(...array_map(fn (MatchArm $arm): array => $this->outcomes($arm->body), $value->arms)),
             $value instanceof Ternary => [...$this->outcomes($value->if ?? $value->cond), ...$this->outcomes($value->else)],
