@@ -1,0 +1,137 @@
+<?php
+
+namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns;
+
+use PhpParser\Node;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\BinaryOp\BooleanAnd;
+use PhpParser\Node\Expr\BinaryOp\BooleanOr;
+use PhpParser\Node\Expr\BinaryOp\Coalesce;
+use PhpParser\Node\Expr\BinaryOp\LogicalAnd;
+use PhpParser\Node\Expr\BinaryOp\LogicalOr;
+use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\Match_;
+use PhpParser\Node\Expr\Ternary;
+use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\MatchArm;
+use PhpParser\Node\Stmt\Case_;
+use PhpParser\Node\Stmt\Catch_;
+use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Else_;
+use PhpParser\Node\Stmt\ElseIf_;
+use PhpParser\Node\Stmt\For_;
+use PhpParser\Node\Stmt\Foreach_;
+use PhpParser\Node\Stmt\If_;
+use PhpParser\Node\Stmt\TryCatch;
+use PhpParser\Node\Stmt\While_;
+use PhpParser\NodeFinder;
+
+/**
+ * @internal
+ */
+trait TracesAssignments
+{
+    /**
+     * Get the values the variable may hold at the write, with null for the value it held when the method began.
+     *
+     * @return list<Expr|null>
+     */
+    protected function valuesAt(ClassMethod $method, Expr $write, string $variable): array
+    {
+        $values = [];
+
+        foreach (array_reverse($this->assignmentsBefore($method, $write, $variable)) as $assignment) {
+            $values[] = $assignment->expr;
+
+            if ($this->alwaysRunsBefore($method, $assignment, $write)) {
+                return $values;
+            }
+        }
+
+        return [...$values, null];
+    }
+
+    /**
+     * Get the assignments to the variable that start before the write, in the order they are written.
+     *
+     * @return list<Assign>
+     */
+    protected function assignmentsBefore(ClassMethod $method, Expr $write, string $variable): array
+    {
+        return array_values(array_filter(
+            (new NodeFinder)->findInstanceOf($method->stmts ?? [], Assign::class),
+            fn (Assign $assign): bool => $this->variableName($assign->var) === $variable && $assign->getStartFilePos() < $write->getStartFilePos(),
+        ));
+    }
+
+    /**
+     * Determine if the assignment runs on every path that reaches the write.
+     */
+    protected function alwaysRunsBefore(ClassMethod $method, Assign $assignment, Expr $write): bool
+    {
+        foreach ((new NodeFinder)->find($method->stmts ?? [], fn (Node $node): bool => true) as $node) {
+            foreach ($this->optionalParts($node) as $part) {
+                if ($this->isWithin($assignment, $part) && ! $this->isWithin($write, $part)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Get the parts of the node that may be skipped, such as each branch of an if, the body of a loop or the right side of &&.
+     *
+     * @return array<array<Node>>
+     */
+    protected function optionalParts(Node $node): array
+    {
+        return match (true) {
+            $node instanceof ArrowFunction => [[$node->expr]],
+            $node instanceof BooleanAnd,
+            $node instanceof BooleanOr,
+            $node instanceof Coalesce,
+            $node instanceof LogicalAnd,
+            $node instanceof LogicalOr => [[$node->right]],
+            $node instanceof Case_,
+            $node instanceof Catch_,
+            $node instanceof Closure,
+            $node instanceof Else_,
+            $node instanceof ElseIf_,
+            $node instanceof For_,
+            $node instanceof Foreach_,
+            $node instanceof If_,
+            $node instanceof TryCatch,
+            $node instanceof While_ => [$node->stmts],
+            $node instanceof Match_ => array_map(fn (MatchArm $arm): array => [$arm], $node->arms),
+            $node instanceof Ternary => [array_filter([$node->if]), [$node->else]],
+            default => [],
+        };
+    }
+
+    /**
+     * Determine if the node sits within the run of nodes.
+     *
+     * @param  array<Node>  $part
+     */
+    protected function isWithin(Node $node, array $part): bool
+    {
+        if ($part === []) {
+            return false;
+        }
+
+        return $node->getStartFilePos() >= reset($part)->getStartFilePos()
+            && $node->getEndFilePos() <= end($part)->getEndFilePos();
+    }
+
+    /**
+     * Get the name of the variable the expression is, or null when it is no variable with a fixed name.
+     */
+    protected function variableName(Expr $expr): ?string
+    {
+        return $expr instanceof Variable && is_string($expr->name) ? $expr->name : null;
+    }
+}

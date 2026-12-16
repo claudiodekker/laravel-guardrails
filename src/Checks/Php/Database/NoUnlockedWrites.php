@@ -3,25 +3,31 @@
 namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database;
 
 use ClaudioDekker\LaravelGuardrails\Check;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignments;
 use ClaudioDekker\LaravelGuardrails\File;
 use ClaudioDekker\LaravelGuardrails\Kind;
 use ClaudioDekker\LaravelGuardrails\Violation;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
-use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\BinaryOp\Coalesce;
 use PhpParser\Node\Expr\CallLike;
+use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\Match_;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
-use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Identifier;
+use PhpParser\Node\MatchArm;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\Param;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeFinder;
 
 /**
@@ -29,6 +35,8 @@ use PhpParser\NodeFinder;
  */
 class NoUnlockedWrites extends Check
 {
+    use TracesAssignments;
+
     /**
      * The class every Eloquent model extends.
      */
@@ -162,14 +170,14 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the method writes the variable before it assigns it anything.
+     * Determine if the method writes the variable while it may still hold the value the method was handed.
      *
      * @param  array<string, list<int>>  $writers
      */
     protected function writesHanded(ClassMethod $method, string $variable, array $writers): bool
     {
         foreach ($this->writes($method, $writers) as [$write, $target]) {
-            if ($this->variableName($target) === $variable && $this->assignmentBefore($method, $write, $variable) === null) {
+            if ($this->variableName($target) === $variable && in_array(null, $this->valuesAt($method, $write, $variable), true)) {
                 return true;
             }
         }
@@ -246,50 +254,118 @@ class NoUnlockedWrites extends Check
      */
     protected function isUnlocked(ClassMethod $method, Expr $write, Expr $target, array $names): bool
     {
+        $inTransaction = $this->isInTransaction($method, $write);
         $variable = $this->variableName($target);
 
         if ($variable === null) {
-            return $this->isUnlockedCopy($method, $write, $target, $names);
+            return $this->isUnlockedCopy($target, $names, $inTransaction);
         }
 
-        $value = $this->assignmentBefore($method, $write, $variable);
+        foreach ($this->valuesAt($method, $write, $variable) as $value) {
+            $unlocked = $value === null
+                ? in_array($variable, $names, true)
+                : $this->isUnlockedCopy($value, $names, $inTransaction);
 
-        if ($value === null) {
-            return in_array($variable, $names, true);
+            if ($unlocked) {
+                return true;
+            }
         }
 
-        return $this->isUnlockedCopy($method, $write, $value, $names);
+        return false;
     }
 
     /**
-     * Determine if the value is a copy of a model the method was handed, not re-read under a lock inside a transaction.
+     * Determine if the value may be a copy of a handed model, not re-read under a lock inside the write's transaction.
      *
      * @param  array<int, string>  $names
      */
-    protected function isUnlockedCopy(ClassMethod $method, Expr $write, Expr $value, array $names): bool
+    protected function isUnlockedCopy(Expr $value, array $names, bool $inTransaction): bool
     {
-        if (! $this->isCopy($value, $names)) {
-            return false;
+        foreach ($this->outcomes($value) as $outcome) {
+            if ($this->isUnlockedOutcome($outcome, $names, $inTransaction)) {
+                return true;
+            }
         }
 
-        return ! $this->isLocked($value) || ! $this->isInTransaction($method, $write);
+        return false;
     }
 
     /**
-     * Get the value last assigned to the variable before the write, or null when the method assigns it none there.
+     * Determine if the outcome is a copy of a handed model, not re-read under a lock inside the write's transaction.
+     *
+     * @param  array<int, string>  $names
      */
-    protected function assignmentBefore(ClassMethod $method, Expr $write, string $variable): ?Expr
+    protected function isUnlockedOutcome(Expr $outcome, array $names, bool $inTransaction): bool
     {
-        $assignments = array_filter(
-            (new NodeFinder)->findInstanceOf($method->stmts ?? [], Assign::class),
-            fn (Assign $assign): bool => $this->variableName($assign->var) === $variable && $assign->getStartFilePos() < $write->getStartFilePos(),
-        );
-
-        if ($assignments === []) {
-            return null;
+        if ($outcome instanceof CallLike && $this->isTransaction($outcome)) {
+            return $this->returnsCopy($outcome, $names);
         }
 
-        return end($assignments)->expr;
+        if (! $this->isCopy($outcome, $names)) {
+            return false;
+        }
+
+        return ! $inTransaction || ! $this->isLocked($outcome);
+    }
+
+    /**
+     * Determine if the transaction returns a copy of a handed model, whose lock ends with that transaction.
+     *
+     * @param  array<int, string>  $names
+     */
+    protected function returnsCopy(CallLike $transaction, array $names): bool
+    {
+        foreach ($this->returned($transaction) as $value) {
+            if ($this->isUnlockedCopy($value, $names, inTransaction: false)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Get the values the expression may take: each branch of a ternary, a ?? or a match, or else the expression itself.
+     *
+     * @return list<Expr>
+     */
+    protected function outcomes(Expr $value): array
+    {
+        return match (true) {
+            $value instanceof Coalesce => [...$this->outcomes($value->left), ...$this->outcomes($value->right)],
+            $value instanceof Match_ => array_merge(...array_map(fn (MatchArm $arm): array => $this->outcomes($arm->body), $value->arms)),
+            $value instanceof Ternary => [...$this->outcomes($value->if ?? $value->cond), ...$this->outcomes($value->else)],
+            default => [$value],
+        };
+    }
+
+    /**
+     * Get the values the callback handed to the transaction returns.
+     *
+     * @return list<Expr>
+     */
+    protected function returned(CallLike $transaction): array
+    {
+        $argument = $transaction->getRawArgs()[0] ?? null;
+        $callback = $argument instanceof Arg ? $argument->value : null;
+
+        if ($callback instanceof ArrowFunction) {
+            return [$callback->expr];
+        }
+
+        if (! $callback instanceof Closure) {
+            return [];
+        }
+
+        $values = [];
+
+        foreach ((new NodeFinder)->findInstanceOf($callback->stmts, Return_::class) as $return) {
+            if ($return->expr !== null) {
+                $values[] = $return->expr;
+            }
+        }
+
+        return $values;
     }
 
     /**
@@ -456,14 +532,6 @@ class NoUnlockedWrites extends Check
     protected function methodName(MethodCall|NullsafeMethodCall|StaticCall $call): string
     {
         return $call->name instanceof Identifier ? $call->name->toString() : '';
-    }
-
-    /**
-     * Get the name of the variable the expression is, or null when it is no variable with a fixed name.
-     */
-    protected function variableName(Expr $expr): ?string
-    {
-        return $expr instanceof Variable && is_string($expr->name) ? $expr->name : null;
     }
 
     /**

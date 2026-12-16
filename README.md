@@ -105,13 +105,13 @@ public function handle(Holiday $holiday, array $attributes): Holiday
 }
 ```
 
-`sharedLock()` and `lock()` count as a lock too. A copy read without a lock, such as `Holiday::find($holiday->id)` or `$holiday->fresh()`, fails like the model itself. A locked copy written outside `DB::transaction()` fails as well, because without a transaction the database releases the lock as soon as the read returns. Handing the model to a method of the same class that writes it, through `$this->`, `self::` or `static::`, counts as writing it. A model the method makes itself, with `new Holiday` or `Holiday::create()`, passes. When your models re-read themselves under a lock in a method of their own, name that method with `lockHelpers`:
+`sharedLock()` and `lock()` count as a lock too. A copy read without a lock, such as `Holiday::find($holiday->id)` or `$holiday->fresh()`, fails like the model itself. A locked copy written outside `DB::transaction()` fails as well, because without a transaction the database releases the lock as soon as the read returns. So does a locked copy that `DB::transaction()` returns and that is written after it, because the lock ends with that transaction. A copy passes only when every value it can hold was read under a lock: a lock re-read in only one branch of an `if`, or a `?:`, `??` or `match` with a branch read without a lock, fails. Handing the model to a method of the same class that writes it, through `$this->`, `self::` or `static::`, counts as writing it. A model the method makes itself, with `new Holiday` or `Holiday::create()`, passes. When your models re-read themselves under a lock in a method of their own, name that method with `lockHelpers`:
 
 ```php
 new NoUnlockedWrites(lockHelpers: ['lockedCopy']),
 ```
 
-The check reads the types of a method's parameters and loads each class through Composer's autoloader, so it sees a model only when a method is handed one. A model held on a property, such as a queued job's `$this->holiday`, and a model handed to another class are not checked.
+The check reads the types of a method's parameters and loads each class through Composer's autoloader, so it sees a model only when a method is handed one. A model held on a property, such as a queued job's `$this->holiday`, a model handed to another class, and a method or variable named at runtime are not checked. Any call named `transaction()` counts as the transaction.
 
 A PHP file that does not parse fails every run that checks it, whatever checks you selected. To keep files that are broken on purpose, allow them on `NoSyntaxErrors`:
 
