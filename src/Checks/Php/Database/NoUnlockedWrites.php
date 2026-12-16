@@ -10,7 +10,10 @@ use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
+use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
@@ -178,13 +181,13 @@ class NoUnlockedWrites extends Check
      * Get each write in the method, with the expression it writes.
      *
      * @param  array<string, list<int>>  $writers
-     * @return list<array{MethodCall, Expr}>
+     * @return list<array{Expr, Expr}>
      */
     protected function writes(ClassMethod $method, array $writers): array
     {
         $writes = [];
 
-        foreach ((new NodeFinder)->findInstanceOf($method->stmts ?? [], MethodCall::class) as $call) {
+        foreach ($this->calls($method->stmts ?? []) as $call) {
             foreach ($this->targets($call, $writers) as $target) {
                 $writes[] = [$call, $target];
             }
@@ -199,15 +202,15 @@ class NoUnlockedWrites extends Check
      * @param  array<string, list<int>>  $writers
      * @return list<Expr>
      */
-    protected function targets(MethodCall $call, array $writers): array
+    protected function targets(MethodCall|NullsafeMethodCall|StaticCall $call, array $writers): array
     {
         $name = $this->methodName($call);
 
-        if (in_array($name, static::WRITES, true)) {
+        if (! $call instanceof StaticCall && in_array($name, static::WRITES, true)) {
             return [$this->beforeFluent($call->var)];
         }
 
-        if ($this->variableName($call->var) !== 'this') {
+        if (! $this->isOwnCall($call)) {
             return [];
         }
 
@@ -225,11 +228,23 @@ class NoUnlockedWrites extends Check
     }
 
     /**
+     * Determine if the call goes to a method of the same class, through $this, self:: or static::.
+     */
+    protected function isOwnCall(MethodCall|NullsafeMethodCall|StaticCall $call): bool
+    {
+        if (! $call instanceof StaticCall) {
+            return $this->variableName($call->var) === 'this';
+        }
+
+        return $call->class instanceof Name && in_array($call->class->toLowerString(), ['self', 'static'], true);
+    }
+
+    /**
      * Determine if the write goes to a model the method was handed, or to a copy of it not re-read under a lock inside a transaction.
      *
      * @param  array<int, string>  $names
      */
-    protected function isUnlocked(ClassMethod $method, MethodCall $write, Expr $target, array $names): bool
+    protected function isUnlocked(ClassMethod $method, Expr $write, Expr $target, array $names): bool
     {
         $variable = $this->variableName($target);
 
@@ -251,7 +266,7 @@ class NoUnlockedWrites extends Check
      *
      * @param  array<int, string>  $names
      */
-    protected function isUnlockedCopy(ClassMethod $method, MethodCall $write, Expr $value, array $names): bool
+    protected function isUnlockedCopy(ClassMethod $method, Expr $write, Expr $value, array $names): bool
     {
         if (! $this->isCopy($value, $names)) {
             return false;
@@ -263,7 +278,7 @@ class NoUnlockedWrites extends Check
     /**
      * Get the value last assigned to the variable before the write, or null when the method assigns it none there.
      */
-    protected function assignmentBefore(ClassMethod $method, MethodCall $write, string $variable): ?Expr
+    protected function assignmentBefore(ClassMethod $method, Expr $write, string $variable): ?Expr
     {
         $assignments = array_filter(
             (new NodeFinder)->findInstanceOf($method->stmts ?? [], Assign::class),
@@ -310,19 +325,37 @@ class NoUnlockedWrites extends Check
     /**
      * Determine if the write sits inside a call to transaction().
      */
-    protected function isInTransaction(ClassMethod $method, MethodCall $write): bool
+    protected function isInTransaction(ClassMethod $method, Expr $write): bool
     {
         $finder = new NodeFinder;
-        $transactions = $finder->find($method->stmts ?? [], fn (Node $node): bool => ($node instanceof MethodCall || $node instanceof StaticCall)
-            && $this->methodName($node) === 'transaction');
 
-        foreach ($transactions as $transaction) {
-            if ($finder->findFirst($transaction, fn (Node $node): bool => $node === $write) !== null) {
+        foreach ($this->calls($method->stmts ?? []) as $call) {
+            if ($this->isTransaction($call) && $finder->findFirst($call, fn (Node $node): bool => $node === $write) !== null) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Determine if the call is a call to transaction().
+     */
+    protected function isTransaction(CallLike $call): bool
+    {
+        return $this->isMethodCall($call) && $this->methodName($call) === 'transaction';
+    }
+
+    /**
+     * Determine if the call is a call to a method, as opposed to a function or a constructor.
+     *
+     * @phpstan-assert-if-true MethodCall|NullsafeMethodCall|StaticCall $call
+     */
+    protected function isMethodCall(CallLike $call): bool
+    {
+        return $call instanceof MethodCall
+            || $call instanceof NullsafeMethodCall
+            || $call instanceof StaticCall;
     }
 
     /**
@@ -332,7 +365,11 @@ class NoUnlockedWrites extends Check
      */
     protected function refersTo(Expr $expr, array $names): bool
     {
-        if ($expr instanceof PropertyFetch || $expr instanceof MethodCall) {
+        if ($expr instanceof MethodCall
+            || $expr instanceof NullsafeMethodCall
+            || $expr instanceof NullsafePropertyFetch
+            || $expr instanceof PropertyFetch
+        ) {
             $expr = $expr->var;
         }
 
@@ -340,15 +377,34 @@ class NoUnlockedWrites extends Check
     }
 
     /**
+     * Get the method calls among the nodes and inside them, in the order they are written.
+     *
+     * @param  array<Node>  $nodes
+     * @return list<MethodCall|NullsafeMethodCall|StaticCall>
+     */
+    protected function calls(array $nodes): array
+    {
+        $calls = [];
+
+        foreach ((new NodeFinder)->findInstanceOf($nodes, CallLike::class) as $call) {
+            if ($this->isMethodCall($call)) {
+                $calls[] = $call;
+            }
+        }
+
+        return $calls;
+    }
+
+    /**
      * Get the calls of the chain the value is, from the last to the first.
      *
-     * @return list<MethodCall|StaticCall>
+     * @return list<MethodCall|NullsafeMethodCall|StaticCall>
      */
     protected function chain(Expr $value): array
     {
         $calls = [];
 
-        while ($value instanceof MethodCall) {
+        while ($value instanceof MethodCall || $value instanceof NullsafeMethodCall) {
             $calls[] = $value;
             $value = $value->var;
         }
@@ -375,7 +431,7 @@ class NoUnlockedWrites extends Check
      */
     protected function origin(Expr $expr): Expr
     {
-        while ($expr instanceof MethodCall) {
+        while ($expr instanceof MethodCall || $expr instanceof NullsafeMethodCall) {
             $expr = $expr->var;
         }
 
@@ -387,7 +443,7 @@ class NoUnlockedWrites extends Check
      */
     protected function beforeFluent(Expr $expr): Expr
     {
-        while ($expr instanceof MethodCall && in_array($this->methodName($expr), static::FLUENT, true)) {
+        while (($expr instanceof MethodCall || $expr instanceof NullsafeMethodCall) && in_array($this->methodName($expr), static::FLUENT, true)) {
             $expr = $expr->var;
         }
 
@@ -397,7 +453,7 @@ class NoUnlockedWrites extends Check
     /**
      * Get the name of the method the call calls, or an empty string for a name given at runtime.
      */
-    protected function methodName(MethodCall|StaticCall $call): string
+    protected function methodName(MethodCall|NullsafeMethodCall|StaticCall $call): string
     {
         return $call->name instanceof Identifier ? $call->name->toString() : '';
     }

@@ -42,6 +42,8 @@ it('fails each write on the model a public method was handed', function (string 
     'save after fill' => '$holiday->fill($attributes)->save()',
     'save after forceFill' => '$holiday->forceFill($attributes)->save()',
     'save after setAttribute' => '$holiday->setAttribute(\'name\', \'Easter\')->save()',
+    'save through the nullsafe operator' => '$holiday?->save()',
+    'save after fill through the nullsafe operator' => '$holiday?->fill($attributes)->save()',
 ]);
 
 it('fails a write on a parameter typed as any Eloquent model', function (string $type) {
@@ -111,6 +113,38 @@ it('fails handing the model to a method of the same class that writes it, throug
 
     expect($file->lines(new NoUnlockedWrites))->toBe([18, 27]);
 });
+
+it('judges a method of the same class called statically as one called on the instance', function (string $call, array $lines) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/RenameHoliday.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class RenameHoliday
+        {
+            public function handle(Holiday \$holiday, string \$name): void
+            {
+                DB::transaction(function () use (\$holiday, \$name) {
+                    {$call}(\$name, \$holiday);
+                });
+            }
+
+            protected static function rename(string \$name, Holiday \$holiday): void
+            {
+                \$holiday->update(['name' => \$name]);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe($lines);
+})->with([
+    'self::' => ['self::rename', [13]],
+    'static::' => ['static::rename', [13]],
+    'a method of another class' => ['Renamer::rename', []],
+]);
 
 it('passes a write on a copy re-read under a lock inside the transaction', function (string $read) {
     $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
@@ -209,6 +243,8 @@ it('fails a write on a copy re-read without a lock', function (string $read) {
     'findOrFail() on its key' => 'Holiday::findOrFail($holiday->getKey())',
     'a query on its key' => 'Holiday::query()->whereKey($holiday)->firstOrFail()',
     'fresh()' => '$holiday->fresh()',
+    'fresh() through the nullsafe operator' => '$holiday?->fresh()',
+    'find() on a key read through the nullsafe operator' => 'Holiday::find($holiday?->id)',
     'the model under another name' => '$holiday',
 ]);
 

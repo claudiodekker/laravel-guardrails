@@ -105,7 +105,7 @@ public function handle(Holiday $holiday, array $attributes): Holiday
 }
 ```
 
-`sharedLock()` and `lock()` count as a lock too. A copy read without a lock, such as `Holiday::find($holiday->id)` or `$holiday->fresh()`, fails like the model itself. A locked copy written outside `DB::transaction()` fails as well, because without a transaction the database releases the lock as soon as the read returns. Handing the model to a method of the same class that writes it counts as writing it. A model the method makes itself, with `new Holiday` or `Holiday::create()`, passes. When your models re-read themselves under a lock in a method of their own, name that method with `lockHelpers`:
+`sharedLock()` and `lock()` count as a lock too. A copy read without a lock, such as `Holiday::find($holiday->id)` or `$holiday->fresh()`, fails like the model itself. A locked copy written outside `DB::transaction()` fails as well, because without a transaction the database releases the lock as soon as the read returns. Handing the model to a method of the same class that writes it, through `$this->`, `self::` or `static::`, counts as writing it. A model the method makes itself, with `new Holiday` or `Holiday::create()`, passes. When your models re-read themselves under a lock in a method of their own, name that method with `lockHelpers`:
 
 ```php
 new NoUnlockedWrites(lockHelpers: ['lockedCopy']),
