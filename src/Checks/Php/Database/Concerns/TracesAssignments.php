@@ -83,7 +83,7 @@ trait TracesAssignments
     {
         $assignments = [];
 
-        foreach ((new NodeFinder)->find($method->stmts ?? [], fn (Node $node): bool => true) as $node) {
+        foreach ($this->bodyNodes($method->stmts ?? []) as $node) {
             if ($this->isAssignment($node) && $this->binds($node->var, $variable)) {
                 $assignments[] = [$node, $node->expr];
             }

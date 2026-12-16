@@ -12,6 +12,7 @@ use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeFinder;
@@ -84,13 +85,46 @@ trait FindsTransactions
     {
         $calls = [];
 
-        foreach ((new NodeFinder)->findInstanceOf($nodes, CallLike::class) as $call) {
-            if ($this->isMethodCall($call)) {
+        foreach ($this->bodyNodes($nodes) as $call) {
+            if ($call instanceof CallLike && $this->isMethodCall($call)) {
                 $calls[] = $call;
             }
         }
 
         return $calls;
+    }
+
+    /**
+     * Get the nodes and every node inside them, leaving out classes declared inside them.
+     *
+     * A class declared inside a method, such as an anonymous class, is judged as a class of its own.
+     *
+     * @param  array<mixed>  $nodes
+     * @return list<Node>
+     */
+    protected function bodyNodes(array $nodes): array
+    {
+        $found = [];
+
+        foreach ($nodes as $node) {
+            if (is_array($node)) {
+                array_push($found, ...$this->bodyNodes($node));
+
+                continue;
+            }
+
+            if (! $node instanceof Node || $node instanceof ClassLike) {
+                continue;
+            }
+
+            $found[] = $node;
+
+            foreach ($node->getSubNodeNames() as $name) {
+                array_push($found, ...$this->bodyNodes([$node->{$name}]));
+            }
+        }
+
+        return $found;
     }
 
     /**
