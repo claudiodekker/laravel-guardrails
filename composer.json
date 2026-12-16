@@ -36,7 +36,10 @@
     "autoload-dev": {
         "psr-4": {
             "ClaudioDekker\\LaravelGuardrails\\Tests\\": "tests/"
-        }
+        },
+        "classmap": [
+            "tests/Support/Eloquent"
+        ]
     },
     "bin": [
         "bin/guardrails"
@@ -89,6 +92,7 @@
                     "ClaudioDekker\\LaravelGuardrails\\Checks\\Php\\Config\\DurationsAsProducts",
                     "ClaudioDekker\\LaravelGuardrails\\Checks\\Php\\Config\\SortedConfigKeys",
                     "ClaudioDekker\\LaravelGuardrails\\Checks\\Php\\Database\\NoFloatMoneyColumns",
+                    "ClaudioDekker\\LaravelGuardrails\\Checks\\Php\\Database\\NoUnlockedWrites",
                     "ClaudioDekker\\LaravelGuardrails\\Checks\\Php\\Package\\ClassesTaggedApiOrInternal",
                     "ClaudioDekker\\LaravelGuardrails\\Checks\\Php\\Package\\NoMixedTypes"
                 ],

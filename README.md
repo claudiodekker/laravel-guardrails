@@ -90,6 +90,29 @@ new NoMixedTypes(['app/Billing']),
 
 The `floor` preset holds six checks that refuse the moves which get a change to green without fixing anything. `NoSkippedTests` refuses a skipped test or a todo, `NoAnalyserIgnores` an `@phpstan-ignore` or `@psalm-suppress`, `PhpstanBaselineNeverGrows` a baseline that ignores more errors than before, `PhpstanLevelNeverLowers` a lower PHPStan level, `NoPhpUnitExclusions` an `<exclude>` in `phpunit.xml`, and `NoRemovedAssertions` a test that keeps its name and loses assertions. Each one fails only the change that makes things worse, so an old baseline or an old skipped test stays. A run over every file with `--all` has no earlier version to compare with, so it flags every baseline that ignores an error. No check refuses a deleted test file, because deleting the test of behavior that is gone is fine, and `allowing()` cannot name a file that no longer exists.
 
+`NoUnlockedWrites` is opt-in as well: no preset includes it, because many apps write a route-bound model on purpose. It refuses a public method that writes an Eloquent model it was handed, such as an Action's `$holiday`. That copy was read before the transaction and without a lock, so two requests at once can both pass their checks and both write. Re-read the model under a lock inside `DB::transaction()`, and write that copy:
+
+```php
+public function handle(Holiday $holiday, array $attributes): Holiday
+{
+    return DB::transaction(function () use ($holiday, $attributes) {
+        $locked = Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail();
+
+        $locked->update($attributes);
+
+        return $locked;
+    });
+}
+```
+
+`sharedLock()` and `lock()` count as a lock too. A copy read without a lock, such as `Holiday::find($holiday->id)` or `$holiday->fresh()`, fails like the model itself. A locked copy written outside `DB::transaction()` fails as well, because without a transaction the database releases the lock as soon as the read returns. Handing the model to a method of the same class that writes it counts as writing it. A model the method makes itself, with `new Holiday` or `Holiday::create()`, passes. When your models re-read themselves under a lock in a method of their own, name that method with `lockHelpers`:
+
+```php
+new NoUnlockedWrites(lockHelpers: ['lockedCopy']),
+```
+
+The check reads the types of a method's parameters and loads each class through Composer's autoloader, so it sees a model only when a method is handed one. A model held on a property, such as a queued job's `$this->holiday`, and a model handed to another class are not checked.
+
 A PHP file that does not parse fails every run that checks it, whatever checks you selected. To keep files that are broken on purpose, allow them on `NoSyntaxErrors`:
 
 ```php
