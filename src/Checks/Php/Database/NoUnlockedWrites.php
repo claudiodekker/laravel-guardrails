@@ -101,7 +101,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get a violation at each unlocked write in a public method that was handed a model.
+     * Get a violation at each unlocked write in a method that was handed a model.
      *
      * @return list<Violation>
      */
@@ -109,23 +109,77 @@ class NoUnlockedWrites extends Check
     {
         $methods = $file->findInstanceOf(ClassMethod::class);
         $writers = $this->writingPositions($methods);
+        $helpers = $this->helpersInTransaction($methods);
         $violations = [];
 
         foreach ($methods as $method) {
             $names = $this->modelParameters($method);
+            $calledInTransaction = in_array($method->name->toString(), $helpers, true);
 
-            if (! $method->isPublic() || $names === []) {
+            if ($names === []) {
                 continue;
             }
 
             foreach ($this->writes($method, $writers) as [$write, $target]) {
-                if ($this->isUnlocked($method, $write, $target, $names)) {
+                $inTransaction = $calledInTransaction || $this->isInTransaction($method, $write);
+
+                if ($this->isUnlocked($method, $write, $target, $names, $inTransaction)) {
                     $violations[] = Violation::at($write);
                 }
             }
         }
 
         return $violations;
+    }
+
+    /**
+     * Get the names of the non-public methods the class calls only inside a transaction, directly or through another such method.
+     *
+     * @param  list<ClassMethod>  $methods
+     * @return list<string>
+     */
+    protected function helpersInTransaction(array $methods): array
+    {
+        $helpers = [];
+
+        foreach ($methods as $method) {
+            if (! $method->isPublic()) {
+                $helpers[] = $method->name->toString();
+            }
+        }
+
+        do {
+            $before = $helpers;
+            $helpers = array_values(array_filter($helpers, fn (string $helper): bool => $this->isCalledInTransaction($methods, $helper, $helpers)));
+        } while ($helpers !== $before);
+
+        return $helpers;
+    }
+
+    /**
+     * Determine if each call the class makes to the method sits inside a transaction or inside one of the helpers.
+     *
+     * @param  list<ClassMethod>  $methods
+     * @param  list<string>  $helpers
+     */
+    protected function isCalledInTransaction(array $methods, string $called, array $helpers): bool
+    {
+        foreach ($methods as $method) {
+            if (in_array($method->name->toString(), $helpers, true)) {
+                continue;
+            }
+
+            foreach ($this->calls($method->stmts ?? []) as $call) {
+                if ($this->isOwnCall($call)
+                    && $this->methodName($call) === $called
+                    && ! $this->isInTransaction($method, $call)
+                ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -247,13 +301,14 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the write goes to a model the method was handed, or to a copy of it not re-read under a lock inside a transaction.
+     * Determine if the write goes to a model a public method was handed, or to a copy of it not re-read under a lock inside a transaction.
+     *
+     * A non-public method's handed model is judged where the class calls it.
      *
      * @param  array<int, string>  $names
      */
-    protected function isUnlocked(ClassMethod $method, Expr $write, Expr $target, array $names): bool
+    protected function isUnlocked(ClassMethod $method, Expr $write, Expr $target, array $names, bool $inTransaction): bool
     {
-        $inTransaction = $this->isInTransaction($method, $write);
         $variable = $this->variableName($target);
 
         if ($variable === null) {
@@ -262,7 +317,7 @@ class NoUnlockedWrites extends Check
 
         foreach ($this->valuesAt($method, $write, $variable) as $value) {
             $unlocked = $value === null
-                ? in_array($variable, $names, true)
+                ? $method->isPublic() && in_array($variable, $names, true)
                 : $this->isUnlockedCopy($value, $names, $inTransaction);
 
             if ($unlocked) {

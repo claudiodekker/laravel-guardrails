@@ -1,0 +1,128 @@
+<?php
+
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\NoUnlockedWrites;
+use ClaudioDekker\LaravelGuardrails\Kind;
+use ClaudioDekker\LaravelGuardrails\Testing\TestFile;
+
+it('passes a locked write in a method of the same class only when every call to it sits inside a transaction', function (string $call, array $lines) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<PHP
+        <?php
+
+        namespace App\Http\Controllers;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class HolidayController
+        {
+            public function update(Holiday \$holiday): void
+            {
+                {$call};
+            }
+
+            protected function forward(Holiday \$holiday): void
+            {
+                \$this->apply(\$holiday);
+            }
+
+            private function apply(Holiday \$holiday): void
+            {
+                \$locked = Holiday::query()->whereKey(\$holiday->id)->lockForUpdate()->firstOrFail();
+                \$locked->update(['name' => 'Easter']);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe($lines);
+})->with([
+    'a call outside a transaction' => ['$this->apply($holiday)', [23]],
+    'a call inside a transaction' => ['DB::transaction(fn () => $this->apply($holiday))', []],
+    'a static call outside a transaction' => ['static::apply($holiday)', [23]],
+    'a call inside and a call outside a transaction' => ['DB::transaction(fn () => $this->apply($holiday)); $this->apply($holiday)', [23]],
+    'a call through a helper called outside a transaction' => ['$this->forward($holiday)', [23]],
+    'a call through a helper called inside a transaction' => ['DB::transaction(fn () => $this->forward($holiday))', []],
+    'a call inside a transaction and a method of another class outside one' => ['DB::transaction(fn () => $this->apply($holiday)); $holiday->apply()', []],
+]);
+
+it('passes a locked write in a method of the same class that opens its own transaction', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<'PHP'
+        <?php
+
+        namespace App\Http\Controllers;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class HolidayController
+        {
+            public function update(Holiday $holiday): void
+            {
+                $this->apply($holiday);
+            }
+
+            private function apply(Holiday $holiday): void
+            {
+                DB::transaction(function () use ($holiday) {
+                    $locked = Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail();
+                    $locked->update(['name' => 'Easter']);
+                });
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+});
+
+it('fails a locked write in a public method outside its own transaction, though its caller holds one', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<'PHP'
+        <?php
+
+        namespace App\Http\Controllers;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class HolidayController
+        {
+            public function update(Holiday $holiday): void
+            {
+                DB::transaction(fn () => $this->apply($holiday));
+            }
+
+            public function apply(Holiday $holiday): void
+            {
+                $locked = Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail();
+                $locked->update(['name' => 'Easter']);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([18]);
+});
+
+it('fails a write in a method of the same class on a copy it re-reads without a lock', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<'PHP'
+        <?php
+
+        namespace App\Http\Controllers;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class HolidayController
+        {
+            public function update(Holiday $holiday): void
+            {
+                DB::transaction(fn () => $this->apply($holiday));
+            }
+
+            private function apply(Holiday $holiday): void
+            {
+                $fresh = $holiday->fresh();
+                $fresh->update(['name' => 'Easter']);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([18]);
+});
