@@ -4,10 +4,16 @@ namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\NullsafePropertyFetch;
+use PhpParser\Node\Expr\PostDec;
+use PhpParser\Node\Expr\PostInc;
+use PhpParser\Node\Expr\PreDec;
+use PhpParser\Node\Expr\PreInc;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Stmt\ClassMethod;
@@ -82,7 +88,7 @@ trait FindsTouches
      */
     protected function changes(Node $node, string $variable): bool
     {
-        if ($node instanceof Assign && ($node->var instanceof PropertyFetch || $node->var instanceof NullsafePropertyFetch)) {
+        if ($this->isAttributeWrite($node)) {
             return $this->variableName($node->var->var) === $variable;
         }
 
@@ -91,5 +97,27 @@ trait FindsTouches
         }
 
         return false;
+    }
+
+    /**
+     * Determine if the node sets, adds to or counts an attribute through a property or a key.
+     *
+     * @phpstan-assert-if-true Assign|AssignOp|PreInc|PostInc|PreDec|PostDec $node
+     */
+    protected function isAttributeWrite(Node $node): bool
+    {
+        if (! $node instanceof Assign
+            && ! $node instanceof AssignOp
+            && ! $node instanceof PreInc
+            && ! $node instanceof PostInc
+            && ! $node instanceof PreDec
+            && ! $node instanceof PostDec
+        ) {
+            return false;
+        }
+
+        return $node->var instanceof ArrayDimFetch
+            || $node->var instanceof PropertyFetch
+            || $node->var instanceof NullsafePropertyFetch;
     }
 }

@@ -246,7 +246,7 @@ it('fails a write on a copy re-read without a lock', function (string $read) {
             public function handle(Holiday \$holiday, array \$attributes): void
             {
                 DB::transaction(function () use (\$holiday, \$attributes) {
-                    \$fresh = Holiday::findSole(\$holiday->id);
+                    \$fresh = {$read};
                     \$fresh->fill(\$attributes)->save();
                     \$this->rename(\$fresh);
                 });
@@ -262,6 +262,7 @@ it('fails a write on a copy re-read without a lock', function (string $read) {
     expect($file->lines(new NoUnlockedWrites))->toBe([14, 15]);
 })->with([
     'find()' => 'Holiday::find($holiday->id)',
+    'findSole()' => 'Holiday::findSole($holiday->id)',
     'findOrFail() on its key' => 'Holiday::findOrFail($holiday->getKey())',
     'a query on its key' => 'Holiday::query()->whereKey($holiday)->firstOrFail()',
     'fresh()' => '$holiday->fresh()',
@@ -550,27 +551,3 @@ it('reads only the source code', function (Kind $kind, array $lines) {
     'source code' => [Kind::SOURCE, [9]],
     'a test' => [Kind::TESTS, []],
 ]);
-
-it('fails a write on a copy re-read with findSole()', function () {
-    $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
-        <?php
-
-        namespace App\Actions;
-
-        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
-        use Illuminate\Support\Facades\DB;
-
-        class UpdateHoliday
-        {
-            public function handle(Holiday \$holiday, array \$attributes): void
-            {
-                DB::transaction(function () use (\$holiday, \$attributes) {
-                    \$fresh = Holiday::findSole(\$holiday->id);
-                    \$fresh->update(\$attributes);
-                });
-            }
-        }
-        PHP);
-
-    expect($file->lines(new NoUnlockedWrites))->toBe([14]);
-});
