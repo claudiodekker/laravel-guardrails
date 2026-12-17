@@ -66,6 +66,21 @@ class NoUnlockedWrites extends Check
     protected const LOCKS = ['lock', 'lockForUpdate', 'sharedLock'];
 
     /**
+     * The message for a write on the model the method was handed, naming its variable.
+     */
+    protected const HANDED = 'Re-read [$%s] with lockForUpdate() inside DB::transaction() and write that copy. If the work calls an outside service, guard it with Cache::lock() instead, so no row stays locked during the call.';
+
+    /**
+     * The message for a write on a copy re-read without a lock, naming its variable and the read.
+     */
+    protected const UNLOCKED = 'Re-read [$%s] with lockForUpdate(): %s() takes no lock.';
+
+    /**
+     * The message for a write on a locked copy outside a transaction.
+     */
+    protected const OUTSIDE = 'Move the locked re-read and the write inside DB::transaction(): outside one, the lock is released as soon as the read returns.';
+
+    /**
      * Create the check with the names of the app's own methods that re-read a model under a lock.
      *
      * @param  list<string>  $lockHelpers
@@ -88,7 +103,7 @@ class NoUnlockedWrites extends Check
      */
     public function explanation(): string
     {
-        return 'A model a method is handed, such as a route-bound $holiday, was read without a lock, so two requests at once can both write a stale copy. This flags a public method that writes such a model, or a copy read without lockForUpdate(), sharedLock() or lock(), itself or through a method of its class, and a locked copy written outside DB::transaction(). Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']). A model on a property or handed to another class is not seen.';
+        return 'A model a method is handed, such as a route-bound $holiday, was read without a lock, so two requests at once can both write a stale copy. This flags a public method that writes such a model, or a copy read without lockForUpdate(), sharedLock() or lock(), itself or through a method of its class, and a locked copy written outside DB::transaction(). Each failure names its fix. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']). A model on a property or handed to another class is not seen.';
     }
 
     /**
@@ -99,14 +114,6 @@ class NoUnlockedWrites extends Check
     public function kinds(): array
     {
         return [Kind::SOURCE];
-    }
-
-    /**
-     * Get the failure message, naming the fix.
-     */
-    public function message(): string
-    {
-        return 'Re-read the model with lockForUpdate() inside the transaction and write that copy, not the model the method was handed.';
     }
 
     /**
@@ -148,8 +155,10 @@ class NoUnlockedWrites extends Check
             foreach ($this->writes($method, $writers) as [$write, $target]) {
                 $inTransaction = $calledInTransaction || $this->isInTransaction($method, $write);
 
-                if ($this->isUnlocked($method, $write, $target, $names, $inTransaction)) {
-                    $violations[] = Violation::at($write);
+                $message = $this->messageFor($method, $write, $target, $names, $inTransaction);
+
+                if ($message !== null) {
+                    $violations[] = Violation::at($write, $message);
                 }
             }
         }
@@ -270,81 +279,108 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the write goes to a model a public method was handed, or to a copy of it not re-read under a lock inside a transaction.
+     * Get the message for a write on a model a public method was handed, or on a copy of it not re-read under a lock inside a transaction.
      *
-     * A non-public method's handed model is judged where the class calls it.
+     * A non-public method's handed model is judged where the class calls it. Null means the write is safe.
      *
      * @param  array<int, string>  $names
      */
-    protected function isUnlocked(ClassMethod $method, Expr $write, Expr $target, array $names, bool $inTransaction): bool
+    protected function messageFor(ClassMethod $method, Expr $write, Expr $target, array $names, bool $inTransaction): ?string
     {
         $variable = $this->variableName($target);
 
         if ($variable === null) {
-            return $this->isUnlockedCopy($target, $names, $inTransaction);
+            return $this->copyMessage([$target], $names, $inTransaction);
         }
 
         foreach ($this->valuesAt($method, $write, $variable) as $value) {
-            $unlocked = $value === null
-                ? $method->isPublic() && in_array($variable, $names, true)
-                : $this->isUnlockedCopy($value, $names, $inTransaction);
+            $message = $value === null
+                ? $this->handedMessage($method, $variable, $names)
+                : $this->copyMessage([$value], $names, $inTransaction, $variable);
 
-            if ($unlocked) {
-                return true;
+            if ($message !== null) {
+                return $message;
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
-     * Determine if the value may be a copy of a handed model, not re-read under a lock inside the write's transaction.
+     * Get the message for a write on the variable's value as the method was handed it.
      *
      * @param  array<int, string>  $names
      */
-    protected function isUnlockedCopy(Expr $value, array $names, bool $inTransaction): bool
+    protected function handedMessage(ClassMethod $method, string $variable, array $names): ?string
     {
-        foreach ($this->outcomes($value) as $outcome) {
-            if ($this->isUnlockedOutcome($outcome, $names, $inTransaction)) {
-                return true;
-            }
+        if (! $method->isPublic() || ! in_array($variable, $names, true)) {
+            return null;
         }
 
-        return false;
+        return sprintf(static::HANDED, $variable);
     }
 
     /**
-     * Determine if the outcome is a copy of a handed model, not re-read under a lock inside the write's transaction.
+     * Get the message for the first of the values that may be a copy of a handed model, not re-read under a lock inside the write's transaction.
+     *
+     * @param  list<Expr>  $values
+     * @param  array<int, string>  $names
+     */
+    protected function copyMessage(array $values, array $names, bool $inTransaction, ?string $variable = null): ?string
+    {
+        foreach ($values as $value) {
+            foreach ($this->outcomes($value) as $outcome) {
+                $message = $this->outcomeMessage($outcome, $names, $inTransaction, $variable);
+
+                if ($message !== null) {
+                    return $message;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Get the message for an outcome that is a handed model or a copy of it, not re-read under a lock inside the write's transaction.
+     *
+     * A copy a transaction returns is judged as written outside it, since its lock ends with that transaction.
      *
      * @param  array<int, string>  $names
      */
-    protected function isUnlockedOutcome(Expr $outcome, array $names, bool $inTransaction): bool
+    protected function outcomeMessage(Expr $outcome, array $names, bool $inTransaction, ?string $variable): ?string
     {
         if ($outcome instanceof CallLike && $this->isTransaction($outcome)) {
-            return $this->returnsCopy($outcome, $names);
+            return $this->copyMessage($this->returned($outcome), $names, inTransaction: false, variable: $variable);
         }
 
-        if (! $this->isCopy($outcome, $names)) {
-            return false;
+        $model = $this->beforeFluent($outcome);
+        $handed = $this->variableName($model);
+
+        if ($handed !== null) {
+            return in_array($handed, $names, true) ? sprintf(static::HANDED, $handed) : null;
         }
 
-        return ! $inTransaction || ! $this->isLocked($outcome);
+        $read = $this->readCall($model);
+        $from = $this->readFrom($model, $names);
+
+        if ($read === null || $from === null) {
+            return null;
+        }
+
+        return $this->readMessage($model, $read, $variable ?? $from, $inTransaction);
     }
 
     /**
-     * Determine if the transaction returns a copy of a handed model, whose lock ends with that transaction.
-     *
-     * @param  array<int, string>  $names
+     * Get the message for a re-read of a handed model's row, by the lock it takes and where it is written.
      */
-    protected function returnsCopy(CallLike $transaction, array $names): bool
+    protected function readMessage(Expr $model, string $read, string $variable, bool $inTransaction): ?string
     {
-        foreach ($this->returned($transaction) as $value) {
-            if ($this->isUnlockedCopy($value, $names, inTransaction: false)) {
-                return true;
-            }
+        if (! $this->isLocked($model)) {
+            return sprintf(static::UNLOCKED, $variable, $read);
         }
 
-        return false;
+        return $inTransaction ? null : static::OUTSIDE;
     }
 
     /**
@@ -365,32 +401,16 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the value is one of the named models, or a copy of it read again from its row.
+     * Get the name of the read that ends the chain of calls and returns a record, or null when it ends in no read.
      *
-     * A record created through the model, and a query or relation that writes in one statement, are no copy.
-     *
-     * @param  array<int, string>  $names
+     * Only such a read of the model's row is a copy: a record created through the model, and a query or relation that writes in one statement, are none.
      */
-    protected function isCopy(Expr $value, array $names): bool
-    {
-        $model = $this->beforeFluent($value);
-        $variable = $this->variableName($model);
-
-        if ($variable !== null) {
-            return in_array($variable, $names, true);
-        }
-
-        return $this->isRead($model) && $this->readFrom($model, $names) !== null;
-    }
-
-    /**
-     * Determine if the chain of calls ends in a read that returns a record.
-     */
-    protected function isRead(Expr $value): bool
+    protected function readCall(Expr $value): ?string
     {
         $last = $this->chain($value)[0] ?? null;
+        $name = $last === null ? null : $this->methodName($last);
 
-        return $last !== null && in_array($this->methodName($last), [...static::READS, ...$this->lockHelpers], true);
+        return in_array($name, [...static::READS, ...$this->lockHelpers], true) ? $name : null;
     }
 
     /**
