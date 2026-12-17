@@ -9,7 +9,6 @@ use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr\AssignOp;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
-use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PostDec;
 use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
@@ -118,10 +117,7 @@ trait FindsTouches
 
         $target = $node->var;
 
-        if ($target instanceof ArrayDimFetch
-            || $target instanceof PropertyFetch
-            || $target instanceof NullsafePropertyFetch
-        ) {
+        if ($target instanceof ArrayDimFetch || $target instanceof PropertyFetch) {
             return $target->var;
         }
 

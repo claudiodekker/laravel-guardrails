@@ -31,6 +31,9 @@ it('judges touch() like save() once the method changed the handed model', functi
     'touch before a change' => ['$holiday->touch(); $holiday->name = "Easter";', []],
     'touch after a property is added to' => ['$holiday->count += 1; $holiday->touch();', [11]],
     'touch after a property is counted up' => ['$holiday->count++; $holiday->touch();', [11]],
+    'touch after a property is counted up first' => ['++$holiday->count; $holiday->touch();', [11]],
+    'touch after a property is counted down' => ['$holiday->count--; $holiday->touch();', [11]],
+    'touch after a property is counted down first' => ['--$holiday->count; $holiday->touch();', [11]],
     'touch after an attribute is set by key' => ['$holiday["name"] = "Easter"; $holiday->touch();', [11]],
     'touchQuietly after setAttribute' => ['$holiday->setAttribute("name", "Easter"); $holiday->touchQuietly();', [11]],
 ]);
