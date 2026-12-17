@@ -8,6 +8,7 @@ use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignmen
 use ClaudioDekker\LaravelGuardrails\File;
 use ClaudioDekker\LaravelGuardrails\Kind;
 use ClaudioDekker\LaravelGuardrails\Violation;
+use Error;
 use PhpParser\Node\Arg;
 use PhpParser\Node\ArrayItem;
 use PhpParser\Node\Expr;
@@ -564,12 +565,22 @@ class NoUnlockedWrites extends Check
 
     /**
      * Determine if the parameter's type is an Eloquent model the project autoloads.
+     *
+     * A class that fails to load, such as one using a trait that is missing, is taken as no model.
      */
     protected function isModelTyped(Param $param): bool
     {
         $type = $param->type instanceof NullableType ? $param->type->type : $param->type;
 
-        return $type instanceof Name && is_a($type->toString(), static::MODEL, true);
+        if (! $type instanceof Name) {
+            return false;
+        }
+
+        try {
+            return is_a($type->toString(), static::MODEL, true);
+        } catch (Error) {
+            return false;
+        }
     }
 
     /**

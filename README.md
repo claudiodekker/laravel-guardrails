@@ -111,7 +111,7 @@ public function handle(Holiday $holiday, array $attributes): Holiday
 new NoUnlockedWrites(lockHelpers: ['lockedCopy']),
 ```
 
-The check reads the types of a method's parameters and loads each class through Composer's autoloader, so it sees a model only when a method is handed one. A model held on a property, such as a queued job's `$this->holiday`, a model handed to another class, and a method or variable named at runtime are not checked. Any call named `transaction()` counts as the transaction.
+The check reads the types of a method's parameters and loads each class through Composer's autoloader, so it sees a model only when a method is handed one. A parameter whose class fails to load, such as one using a trait that is missing, is skipped. A model held on a property, such as a queued job's `$this->holiday`, a model handed to another class, and a method or variable named at runtime are not checked. Any call named `transaction()` counts as the transaction.
 
 A PHP file that does not parse fails every run that checks it, whatever checks you selected. To keep files that are broken on purpose, allow them on `NoSyntaxErrors`:
 
