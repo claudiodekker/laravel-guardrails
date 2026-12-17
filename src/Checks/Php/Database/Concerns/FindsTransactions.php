@@ -12,6 +12,7 @@ use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Return_;
@@ -73,6 +74,105 @@ trait FindsTransactions
         }
 
         return $values;
+    }
+
+    /**
+     * Get the names of the non-public methods the class calls only inside a transaction.
+     *
+     * A method the class never calls by name, directly or through other methods, has callers
+     * the check cannot see, so it counts as called outside one.
+     *
+     * @param  list<ClassMethod>  $methods
+     * @return list<string>
+     */
+    protected function helpersInTransaction(array $methods): array
+    {
+        $helpers = [];
+
+        foreach ($methods as $method) {
+            if (! $method->isPublic()) {
+                $helpers[] = $method->name->toString();
+            }
+        }
+
+        $outside = array_values(array_diff($helpers, $this->reached($methods)));
+
+        do {
+            $before = $outside;
+
+            foreach ($methods as $method) {
+                if ($method->isPublic() || in_array($method->name->toString(), $outside, true)) {
+                    array_push($outside, ...$this->ownCalls($method, outsideTransaction: true));
+                }
+            }
+
+            $outside = array_values(array_unique(array_intersect($outside, $helpers)));
+            sort($outside);
+        } while ($outside !== $before);
+
+        return array_values(array_diff($helpers, $outside));
+    }
+
+    /**
+     * Get the names of the methods the public methods call, directly or through other methods.
+     *
+     * @param  list<ClassMethod>  $methods
+     * @return list<string>
+     */
+    protected function reached(array $methods): array
+    {
+        $reached = [];
+
+        do {
+            $before = $reached;
+
+            foreach ($methods as $method) {
+                if ($method->isPublic() || in_array($method->name->toString(), $reached, true)) {
+                    array_push($reached, ...$this->ownCalls($method));
+                }
+            }
+
+            $reached = array_values(array_unique($reached));
+            sort($reached);
+        } while ($reached !== $before);
+
+        return $reached;
+    }
+
+    /**
+     * Get the names of the methods of its own class the method calls.
+     *
+     * @return list<string>
+     */
+    protected function ownCalls(ClassMethod $method, bool $outsideTransaction = false): array
+    {
+        $names = [];
+
+        foreach ($this->calls($method->stmts ?? []) as $call) {
+            if (! $this->isOwnCall($call)) {
+                continue;
+            }
+
+            if ($outsideTransaction && $this->isInTransaction($method, $call)) {
+                continue;
+            }
+
+            $names[] = $this->methodName($call);
+        }
+
+        return $names;
+    }
+
+    /**
+     * Determine if the call goes to a method of the same class, through $this, self:: or static::.
+     */
+    protected function isOwnCall(MethodCall|NullsafeMethodCall|StaticCall $call): bool
+    {
+        if (! $call instanceof StaticCall) {
+            return $this->variableName($call->var) === 'this';
+        }
+
+        return $call->class instanceof Name && in_array($call->class->toLowerString(), ['self', 'static'], true);
     }
 
     /**
