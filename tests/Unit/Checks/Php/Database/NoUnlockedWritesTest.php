@@ -195,7 +195,6 @@ it('passes a write on a copy re-read under a lock inside the transaction', funct
     expect($file->lines(new NoUnlockedWrites))->toBe([]);
 })->with([
     'lockForUpdate' => 'Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail()',
-    'sharedLock' => 'Holiday::query()->whereKey($holiday)->sharedLock()->firstOrFail()',
     'lock' => 'Holiday::query()->lock()->findOrFail($holiday->getKey())',
     'a lock as the first call' => 'Holiday::lockForUpdate()->findOrFail($holiday->id)',
 ]);

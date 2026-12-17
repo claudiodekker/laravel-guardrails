@@ -39,6 +39,7 @@ it('names its fix for each write it flags', function (string $write, string $mes
     'a re-read with a query' => ['$copy = Holiday::query()->whereKey($holiday->id)->firstOrFail(); $copy->update($attributes)', 'Re-read [$copy] with lockForUpdate(): firstOrFail() takes no lock.'],
     'a re-read written through a helper' => ['$fresh = $holiday->fresh(); $this->rename($fresh)', 'Re-read [$fresh] with lockForUpdate(): fresh() takes no lock.'],
     'a re-read written as it is read' => ['Holiday::find($holiday->id)->update($attributes)', 'Re-read [$holiday] with lockForUpdate(): find() takes no lock.'],
+    'a re-read under a shared lock' => ['$copy = Holiday::query()->whereKey($holiday->id)->sharedLock()->firstOrFail(); $copy->update($attributes)', 'Use lockForUpdate() instead of sharedLock() before a write: two requests holding a shared lock that both write deadlock.'],
 ]);
 
 it('names the transaction as the fix for a locked copy written outside one', function (string $write) {

@@ -61,9 +61,9 @@ class NoUnlockedWrites extends Check
     protected const READS = ['find', 'findOr', 'findOrFail', 'findOrNew', 'first', 'firstOr', 'firstOrFail', 'firstWhere', 'fresh', 'refresh', 'sole'];
 
     /**
-     * The query methods that lock the rows they read.
+     * The query methods that lock the rows they read against other writers.
      */
-    protected const LOCKS = ['lock', 'lockForUpdate', 'sharedLock'];
+    protected const LOCKS = ['lock', 'lockForUpdate'];
 
     /**
      * The message for a write on the model the method was handed, naming its variable.
@@ -79,6 +79,11 @@ class NoUnlockedWrites extends Check
      * The message for a write on a locked copy outside a transaction.
      */
     protected const OUTSIDE = 'Move the locked re-read and the write inside DB::transaction(): outside one, the lock is released as soon as the read returns.';
+
+    /**
+     * The message for a write on a copy re-read under a shared lock.
+     */
+    protected const SHARED = 'Use lockForUpdate() instead of sharedLock() before a write: two requests holding a shared lock that both write deadlock.';
 
     /**
      * Create the check with the names of the app's own methods that re-read a model under a lock.
@@ -103,7 +108,7 @@ class NoUnlockedWrites extends Check
      */
     public function explanation(): string
     {
-        return 'A model a method is handed, such as a route-bound $holiday, was read without a lock, so two requests at once can both write a stale copy. This flags a public method that writes such a model, or a copy read without lockForUpdate(), sharedLock() or lock(), itself or through a method of its class, and a locked copy written outside DB::transaction(). Each failure names its fix. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']). A model on a property or handed to another class is not seen.';
+        return 'A model a method is handed, such as a route-bound $holiday, was read without a lock, so two requests at once can both write a stale copy. This flags a public method that writes such a model, or a copy read without lockForUpdate() or lock(), itself or through a method of its class, and a locked copy written outside DB::transaction(). Each failure names its fix. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']). A model on a property or handed to another class is not seen.';
     }
 
     /**
@@ -376,11 +381,15 @@ class NoUnlockedWrites extends Check
      */
     protected function readMessage(Expr $model, string $read, string $variable, bool $inTransaction): ?string
     {
-        if (! $this->isLocked($model)) {
-            return sprintf(static::UNLOCKED, $variable, $read);
+        if ($this->isLocked($model)) {
+            return $inTransaction ? null : static::OUTSIDE;
         }
 
-        return $inTransaction ? null : static::OUTSIDE;
+        if (in_array('sharedLock', $this->calledMethods($model), true)) {
+            return static::SHARED;
+        }
+
+        return sprintf(static::UNLOCKED, $variable, $read);
     }
 
     /**
