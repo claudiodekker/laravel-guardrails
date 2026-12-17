@@ -47,6 +47,26 @@ it('fails a write on a model that extends another model of the app', function ()
     expect($file->lines(new NoUnlockedWrites))->toBe([11]);
 });
 
+it('fails a write on a model whose parent is named in another case, as PHP reads class names', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/DeleteHoliday.php', <<<'PHP'
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models\LowercasedHoliday;
+
+        class DeleteHoliday
+        {
+            public function handle(LowercasedHoliday $holiday): void
+            {
+                $holiday->delete();
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([11]);
+});
+
 it('passes a write on a parameter whose class extends no model it can find', function (string $type) {
     $file = TestFile::of(Kind::SOURCE, 'app/Actions/DeleteHoliday.php', <<<PHP
         <?php

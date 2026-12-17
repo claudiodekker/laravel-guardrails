@@ -14,7 +14,7 @@ use PhpParser\ParserFactory;
 trait FindsModels
 {
     /**
-     * Whether each class looked up so far is an Eloquent model, keyed by its name.
+     * Whether each class looked up so far is an Eloquent model, keyed by its name in lowercase.
      *
      * @var array<string, bool>
      */
@@ -24,25 +24,28 @@ trait FindsModels
      * Determine if the class is an Eloquent model, reading each class it extends from its file.
      *
      * No class is loaded, so a model whose code would fail to load, such as one using a trait that is missing, is still found.
+     * Class names are compared in any case, as PHP compares them.
      */
     protected function isModel(string $class): bool
     {
-        if ($class === static::MODEL) {
+        $key = strtolower($class);
+
+        if ($key === strtolower(static::MODEL)) {
             return true;
         }
 
-        if (isset($this->models[$class])) {
-            return $this->models[$class];
+        if (isset($this->models[$key])) {
+            return $this->models[$key];
         }
 
         // We will take the class as no model until its parents are read,
         // so a class that extends itself through them ends the search
         // and is no model either, since PHP refuses to declare it.
-        $this->models[$class] = false;
+        $this->models[$key] = false;
 
         $parent = $this->parentOf($class);
 
-        return $this->models[$class] = $parent !== null && $this->isModel($parent);
+        return $this->models[$key] = $parent !== null && $this->isModel($parent);
     }
 
     /**
@@ -58,7 +61,7 @@ trait FindsModels
 
         $declaration = (new NodeFinder)->findFirst(
             $this->statementsIn($path),
-            fn (Node $node) => $node instanceof Class_ && $node->namespacedName?->toString() === $class,
+            fn (Node $node) => $node instanceof Class_ && strcasecmp((string) $node->namespacedName?->toString(), $class) === 0,
         );
 
         return $declaration instanceof Class_ ? $declaration->extends?->toString() : null;
