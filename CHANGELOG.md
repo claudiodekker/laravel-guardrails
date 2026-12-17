@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Add an opt-in check that catches models saved without a lock ([#22](https://github.com/claudiodekker/laravel-guardrails/pull/22))
+
 
 ## [v1.5.0](https://github.com/claudiodekker/laravel-guardrails/releases/tag/v1.5.0) - 2026-11-29
 
