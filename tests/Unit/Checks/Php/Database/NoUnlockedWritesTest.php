@@ -482,28 +482,6 @@ it('passes a write on a parameter that is not an Eloquent model', function (stri
     'a union type' => '\ArrayObject|\ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday',
 ]);
 
-it('skips a parameter whose model cannot be loaded, and still judges the rest of the file', function () {
-    $file = TestFile::of(Kind::SOURCE, 'app/Actions/DeleteHoliday.php', <<<'PHP'
-        <?php
-
-        namespace App\Actions;
-
-        use ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models\UnloadableHoliday;
-        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
-
-        class DeleteHoliday
-        {
-            public function handle(UnloadableHoliday $broken, Holiday $holiday): void
-            {
-                $broken->delete();
-                $holiday->delete();
-            }
-        }
-        PHP);
-
-    expect($file->lines(new NoUnlockedWrites))->toBe([13]);
-});
-
 it('passes a write it cannot name, on a method or variable named at runtime', function (string $write) {
     $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<PHP
         <?php

@@ -3,13 +3,13 @@
 namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database;
 
 use ClaudioDekker\LaravelGuardrails\Check;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsModels;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTouches;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTransactions;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignments;
 use ClaudioDekker\LaravelGuardrails\File;
 use ClaudioDekker\LaravelGuardrails\Kind;
 use ClaudioDekker\LaravelGuardrails\Violation;
-use Error;
 use PhpParser\Node\Arg;
 use PhpParser\Node\ArrayItem;
 use PhpParser\Node\Expr;
@@ -36,6 +36,7 @@ use PhpParser\Node\Stmt\ClassMethod;
  */
 class NoUnlockedWrites extends Check
 {
+    use FindsModels;
     use FindsTouches;
     use FindsTransactions;
     use TracesAssignments;
@@ -548,23 +549,13 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the parameter's type is an Eloquent model the project autoloads.
-     *
-     * A class that fails to load, such as one using a trait that is missing, is taken as no model.
+     * Determine if the parameter's type is an Eloquent model.
      */
     protected function isModelTyped(Param $param): bool
     {
         $type = $param->type instanceof NullableType ? $param->type->type : $param->type;
 
-        if (! $type instanceof Name) {
-            return false;
-        }
-
-        try {
-            return is_a($type->toString(), static::MODEL, true);
-        } catch (Error) {
-            return false;
-        }
+        return $type instanceof Name && $this->isModel($type->toString());
     }
 
     /**

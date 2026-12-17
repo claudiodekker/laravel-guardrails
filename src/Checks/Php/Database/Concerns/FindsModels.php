@@ -1,0 +1,100 @@
+<?php
+
+namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns;
+
+use Composer\Autoload\ClassLoader;
+use PhpParser\Error;
+use PhpParser\Node;
+use PhpParser\Node\Stmt\Class_;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
+
+trait FindsModels
+{
+    /**
+     * Whether each class looked up so far is an Eloquent model, keyed by its name.
+     *
+     * @var array<string, bool>
+     */
+    protected array $models = [];
+
+    /**
+     * Determine if the class is an Eloquent model, reading each class it extends from its file.
+     *
+     * No class is loaded, so a model whose code would fail to load, such as one using a trait that is missing, is still found.
+     */
+    protected function isModel(string $class): bool
+    {
+        if ($class === static::MODEL) {
+            return true;
+        }
+
+        if (isset($this->models[$class])) {
+            return $this->models[$class];
+        }
+
+        // We will take the class as no model until its parents are read,
+        // so a class that extends itself through them ends the search
+        // and is no model either, since PHP refuses to declare it.
+        $this->models[$class] = false;
+
+        $parent = $this->parentOf($class);
+
+        return $this->models[$class] = $parent !== null && $this->isModel($parent);
+    }
+
+    /**
+     * Get the name of the class the class extends, from its file.
+     */
+    protected function parentOf(string $class): ?string
+    {
+        $path = $this->classFile($class);
+
+        if ($path === null) {
+            return null;
+        }
+
+        $declaration = (new NodeFinder)->findFirst(
+            $this->statementsIn($path),
+            fn (Node $node) => $node instanceof Class_ && $node->namespacedName?->toString() === $class,
+        );
+
+        return $declaration instanceof Class_ ? $declaration->extends?->toString() : null;
+    }
+
+    /**
+     * Get the path of the file Composer would load the class from.
+     */
+    protected function classFile(string $class): ?string
+    {
+        foreach (ClassLoader::getRegisteredLoaders() as $loader) {
+            $path = $loader->findFile($class);
+
+            if (is_string($path) && is_file($path)) {
+                return $path;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Get the statements of a PHP file, with names resolved.
+     *
+     * A file that does not parse has none.
+     *
+     * @return array<Node>
+     */
+    protected function statementsIn(string $path): array
+    {
+        try {
+            $statements = (new ParserFactory)->createForHostVersion()->parse((string) file_get_contents($path)) ?? [];
+        } catch (Error) {
+            return [];
+        }
+
+        return (new NodeTraverser(new NameResolver))->traverse($statements);
+    }
+}

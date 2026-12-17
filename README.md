@@ -119,7 +119,7 @@ Only a value that reads the model's row again, with `find()`, `findSole()`, `fir
 new NoUnlockedWrites(lockHelpers: ['lockedCopy']),
 ```
 
-The check reads the types of a method's parameters and loads each class through Composer's autoloader, so it sees a model only when a method is handed one. A parameter whose class fails to load, such as one using a trait that is missing, is skipped. A model held on a property, such as a queued job's `$this->holiday`, a model handed to another class, and a method or variable named at runtime are not checked. Any call named `transaction()` counts as the transaction.
+The check reads the types of a method's parameters, so it sees a model only when a method is handed one. It finds each class's file through Composer's autoloader and reads the classes it extends from their files, without loading any of them, so a model that would fail to load, such as one using a trait that is missing, is still checked. A parameter whose class, or a class it extends, has no file Composer can find is skipped. A model held on a property, such as a queued job's `$this->holiday`, a model handed to another class, and a method or variable named at runtime are not checked. Any call named `transaction()` counts as the transaction.
 
 A PHP file that does not parse fails every run that checks it, whatever checks you selected. To keep files that are broken on purpose, allow them on `NoSyntaxErrors`:
 
