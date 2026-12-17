@@ -28,15 +28,12 @@ it('fails each write on the model a public method was handed', function (string 
 
     expect($file->lines(new NoUnlockedWrites))->toBe([13]);
 })->with([
-    'decrement' => '$holiday->decrement(\'days\')',
     'delete' => '$holiday->delete()',
     'deleteQuietly' => '$holiday->deleteQuietly()',
     'forceDelete' => '$holiday->forceDelete()',
-    'increment' => '$holiday->increment(\'days\')',
     'push' => '$holiday->push()',
     'save' => '$holiday->save()',
     'saveQuietly' => '$holiday->saveQuietly()',
-    'touch' => '$holiday->touch()',
     'update' => '$holiday->update($attributes)',
     'updateQuietly' => '$holiday->updateQuietly($attributes)',
     'save after fill' => '$holiday->fill($attributes)->save()',
@@ -46,6 +43,30 @@ it('fails each write on the model a public method was handed', function (string 
     'save after loadMissing' => '$holiday->loadMissing(\'items\')->save()',
     'save through the nullsafe operator' => '$holiday?->save()',
     'save after fill through the nullsafe operator' => '$holiday?->fill($attributes)->save()',
+]);
+
+it('passes a write on the handed model that is one atomic statement', function (string $write) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/BookHoliday.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+
+        class BookHoliday
+        {
+            public function handle(Holiday \$holiday): void
+            {
+                {$write};
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'decrement' => '$holiday->decrement(\'days\')',
+    'increment' => '$holiday->increment(\'days\')',
+    'touch' => '$holiday->touch()',
 ]);
 
 it('fails a write on a parameter typed as any Eloquent model', function (string $type) {
@@ -108,7 +129,7 @@ it('fails handing the model to a method of the same class that writes it, throug
 
             protected function touchParent(Holiday $holiday, Holiday $parent): void
             {
-                $parent->touch();
+                $parent->save();
             }
         }
         PHP);

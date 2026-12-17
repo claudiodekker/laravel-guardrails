@@ -45,8 +45,10 @@ class NoUnlockedWrites extends Check
 
     /**
      * The model methods that write the record they are called on.
+     *
+     * increment(), decrement() and touch() are left out: each is one UPDATE that reads no stale value.
      */
-    protected const WRITES = ['decrement', 'delete', 'deleteQuietly', 'forceDelete', 'increment', 'push', 'save', 'saveQuietly', 'touch', 'update', 'updateQuietly'];
+    protected const WRITES = ['delete', 'deleteQuietly', 'forceDelete', 'push', 'save', 'saveQuietly', 'update', 'updateQuietly'];
 
     /**
      * The model methods that return the model itself, so a write may follow them.
