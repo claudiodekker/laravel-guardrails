@@ -51,7 +51,12 @@ class NoUnlockedWrites extends Check
     /**
      * The model methods that return the model itself, so a write may follow them.
      */
-    protected const FLUENT = ['fill', 'forceFill', 'setAttribute'];
+    protected const FLUENT = ['fill', 'forceFill', 'load', 'loadMissing', 'setAttribute'];
+
+    /**
+     * The query and model methods that read a record from the database and return it.
+     */
+    protected const READS = ['find', 'findOr', 'findOrFail', 'findOrNew', 'first', 'firstOr', 'firstOrFail', 'firstWhere', 'fresh', 'refresh', 'sole'];
 
     /**
      * The query methods that lock the rows they read.
@@ -451,25 +456,58 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the value is one of the named models or a copy of it: a value read through it, other than a replica, or a query that names it.
+     * Determine if the value is one of the named models, or a copy of it read again from its row.
+     *
+     * A record created through the model, and a query or relation that writes in one statement, are no copy.
      *
      * @param  array<int, string>  $names
      */
     protected function isCopy(Expr $value, array $names): bool
     {
-        if (in_array($this->variableName($this->origin($value)), $names, true)) {
-            return ! in_array('replicate', $this->calledMethods($value), true);
+        $model = $this->beforeFluent($value);
+        $variable = $this->variableName($model);
+
+        if ($variable !== null) {
+            return in_array($variable, $names, true);
+        }
+
+        return $this->isRead($model) && $this->readFrom($model, $names) !== null;
+    }
+
+    /**
+     * Determine if the chain of calls ends in a read that returns a record.
+     */
+    protected function isRead(Expr $value): bool
+    {
+        $last = $this->chain($value)[0] ?? null;
+
+        return $last !== null && in_array($this->methodName($last), [...static::READS, ...$this->lockHelpers], true);
+    }
+
+    /**
+     * Get the name of the model whose row the chain reads, through the model itself or a query that names it.
+     *
+     * @param  array<int, string>  $names
+     */
+    protected function readFrom(Expr $value, array $names): ?string
+    {
+        $origin = $this->variableName($this->origin($value));
+
+        if (in_array($origin, $names, true)) {
+            return $origin;
         }
 
         foreach ($this->chain($value) as $call) {
             foreach ($call->getArgs() as $argument) {
-                if ($this->refersTo($argument->value, $names)) {
-                    return true;
+                $named = $this->namedIn($argument->value, $names);
+
+                if ($named !== null) {
+                    return $named;
                 }
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
@@ -481,11 +519,11 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the expression is one of the named variables, or a property or method of one, such as $holiday->id.
+     * Get the name of the named variable the expression is, or reads a property or method of, such as $holiday->id.
      *
      * @param  array<int, string>  $names
      */
-    protected function refersTo(Expr $expr, array $names): bool
+    protected function namedIn(Expr $expr, array $names): ?string
     {
         if ($expr instanceof MethodCall
             || $expr instanceof NullsafeMethodCall
@@ -495,7 +533,9 @@ class NoUnlockedWrites extends Check
             $expr = $expr->var;
         }
 
-        return in_array($this->variableName($expr), $names, true);
+        $variable = $this->variableName($expr);
+
+        return in_array($variable, $names, true) ? $variable : null;
     }
 
     /**

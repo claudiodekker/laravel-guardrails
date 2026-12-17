@@ -42,6 +42,8 @@ it('fails each write on the model a public method was handed', function (string 
     'save after fill' => '$holiday->fill($attributes)->save()',
     'save after forceFill' => '$holiday->forceFill($attributes)->save()',
     'save after setAttribute' => '$holiday->setAttribute(\'name\', \'Easter\')->save()',
+    'save after load' => '$holiday->load(\'items\')->save()',
+    'save after loadMissing' => '$holiday->loadMissing(\'items\')->save()',
     'save through the nullsafe operator' => '$holiday?->save()',
     'save after fill through the nullsafe operator' => '$holiday?->fill($attributes)->save()',
 ]);
@@ -331,7 +333,7 @@ it('fails a write on the handed model before it is re-read under a lock', functi
     expect($file->lines(new NoUnlockedWrites))->toBe([13]);
 });
 
-it('passes a copy from a lock helper the check is given, and fails it otherwise', function () {
+it('passes a copy from a lock helper the check is given inside a transaction, and fails it outside one', function () {
     $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<'PHP'
         <?php
 
@@ -348,12 +350,35 @@ it('passes a copy from a lock helper the check is given, and fails it otherwise'
                     $locked = $holiday->lockedCopy();
                     $locked->update($attributes);
                 });
+
+                $outside = $holiday->lockedCopy();
+                $outside->update($attributes);
             }
         }
         PHP);
 
-    expect($file->lines(new NoUnlockedWrites(lockHelpers: ['lockedCopy'])))->toBe([])
-        ->and($file->lines(new NoUnlockedWrites))->toBe([14]);
+    expect($file->lines(new NoUnlockedWrites(lockHelpers: ['lockedCopy'])))->toBe([18]);
+});
+
+it('passes a write on what a method of the model it does not know returns, as on a relation', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/UpdateHoliday.php', <<<'PHP'
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+
+        class UpdateHoliday
+        {
+            public function handle(Holiday $holiday, array $attributes): void
+            {
+                $locked = $holiday->lockedCopy();
+                $locked->update($attributes);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
 });
 
 it('passes a write on a model the method makes itself', function (string $make) {
@@ -381,6 +406,36 @@ it('passes a write on a model the method makes itself', function (string $make) 
     'new' => 'new Holiday',
     'create()' => 'Holiday::create([\'parent_id\' => $holiday->id])',
     'replicate()' => '$holiday->replicate()',
+    'a related record created through it' => '$holiday->items()->create([\'name\' => \'Easter\'])',
+    'a new record associated with it' => '(new Holiday)->parent()->associate($holiday)',
+]);
+
+it('passes a write called on a query or a relation, which writes in one statement and reads no copy first', function (string $write) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/ApproveHoliday.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class ApproveHoliday
+        {
+            public function handle(Holiday \$holiday): void
+            {
+                DB::transaction(function () use (\$holiday) {
+                    {$write};
+                });
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'an update on a relation' => '$holiday->items()->update([\'name\' => \'Easter\'])',
+    'a delete on a relation' => '$holiday->domains()->delete()',
+    'an update on a query on its key' => 'Holiday::whereKey($holiday->id)->where(\'status\', \'pending\')->update([\'status\' => \'approved\'])',
+    'a relation held in a variable' => '$items = $holiday->items(); $items->delete()',
 ]);
 
 it('passes a write on a parameter that is not an Eloquent model', function (string $type) {
