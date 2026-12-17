@@ -90,37 +90,6 @@ new NoMixedTypes(['app/Billing']),
 
 The `floor` preset holds six checks that refuse the moves which get a change to green without fixing anything. `NoSkippedTests` refuses a skipped test or a todo, `NoAnalyserIgnores` an `@phpstan-ignore` or `@psalm-suppress`, `PhpstanBaselineNeverGrows` a baseline that ignores more errors than before, `PhpstanLevelNeverLowers` a lower PHPStan level, `NoPhpUnitExclusions` an `<exclude>` in `phpunit.xml`, and `NoRemovedAssertions` a test that keeps its name and loses assertions. Each one fails only the change that makes things worse, so an old baseline or an old skipped test stays. A run over every file with `--all` has no earlier version to compare with, so it flags every baseline that ignores an error. No check refuses a deleted test file, because deleting the test of behavior that is gone is fine, and `allowing()` cannot name a file that no longer exists.
 
-`NoUnlockedWrites` is opt-in as well: no preset includes it, because many apps write a route-bound model on purpose. It refuses a public method that writes an Eloquent model it was handed, such as an Action's `$holiday`. That copy was read before the transaction and without a lock, so two requests at once can both pass their checks and both write. Re-read the model under a lock inside `DB::transaction()`, and write that copy:
-
-```php
-public function handle(Holiday $holiday, array $attributes): Holiday
-{
-    return DB::transaction(function () use ($holiday, $attributes) {
-        $locked = Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail();
-
-        $locked->update($attributes);
-
-        return $locked;
-    });
-}
-```
-
-Each failure names its own fix. A write on the handed model points to the re-read above, or to `Cache::lock()` when the work calls an outside service, so no row stays locked during the call. A write on a copy re-read without a lock names the read that took none, such as `find()`.
-
-`lock()` counts as a lock too, but `sharedLock()` does not: two requests that both hold a shared lock on the row and both write it deadlock, so a copy read with it fails. A copy read without a lock, such as `Holiday::find($holiday->id)` or `$holiday->fresh()`, fails like the model itself. A locked copy written outside `DB::transaction()` fails as well, because without a transaction the database releases the lock as soon as the read returns. So does a locked copy that `DB::transaction()` returns and that is written after it, because the lock ends with that transaction.
-
-A copy passes only when every value it can hold was read under a lock: a lock re-read in only one branch of an `if`, a `?:`, `??` or `match` with a branch read without a lock, or a loop that gives the copy an unlocked value after the write, for its next run, fails. A value given by destructuring, `??=`, a reference or `foreach` is judged like one given by `=`.
-
-Handing the model to a protected or private method of the same class that writes it, through `$this->`, `self::` or `static::`, counts as writing it. A public method that writes the model it is handed is flagged once, inside it, and not again at each call to it. A method that is not public and re-reads the model itself is judged the same way, except for where its transaction may sit: its write is inside one when the method opens it, or when every call the class makes to the method sits inside `DB::transaction()`, directly or through other methods that are not public. A method the class never calls by name, such as one only a subclass calls, counts as called outside one. A public method needs its own.
-
-Only a value that reads the model's row again, with `find()`, `findSole()`, `first()`, `fresh()` and the like, is a copy. A record the method creates, with `new Holiday`, `Holiday::create()`, `$holiday->replicate()` or `$holiday->items()->create()`, passes. So does a write called on a query or a relation, such as `$holiday->items()->update([...])` or `Holiday::whereKey($holiday->id)->where('status', 'pending')->update([...])`, because it writes in one statement and reads no copy first. `increment()` and `decrement()` on the handed model pass for the same reason: each is one `UPDATE` that reads no stale value. So does `touch()`, until the method changes the model with `fill()`, `forceFill()`, `setAttribute()` or by setting, adding to or counting an attribute: `touch()` then saves those changes too, so it fails like `save()`. A method of the model that the check does not know is taken as a relation, so a write on what it returns passes. When your models re-read themselves under a lock in a method of their own, name that method with `lockHelpers`, so the check takes its copy as locked and fails it when it is written outside a transaction:
-
-```php
-new NoUnlockedWrites(lockHelpers: ['lockedCopy']),
-```
-
-The check reads the types of a method's parameters, so it sees a model only when a method is handed one. It finds each class's file through Composer's autoloader and reads the classes it extends from their files, without loading any of them, so a model that would fail to load, such as one using a trait that is missing, is still checked. A parameter whose class, or a class it extends, has no file Composer can find is skipped. A model held on a property, such as a queued job's `$this->holiday`, a model handed to another class, and a method or variable named at runtime are not checked. Any call named `transaction()` counts as the transaction.
-
 A PHP file that does not parse fails every run that checks it, whatever checks you selected. To keep files that are broken on purpose, allow them on `NoSyntaxErrors`:
 
 ```php
