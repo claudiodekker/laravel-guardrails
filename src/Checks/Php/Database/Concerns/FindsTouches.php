@@ -88,8 +88,10 @@ trait FindsTouches
      */
     protected function changes(Node $node, string $variable): bool
     {
-        if ($this->isAttributeWrite($node)) {
-            return $this->variableName($node->var->var) === $variable;
+        $owner = $this->attributeOwner($node);
+
+        if ($owner !== null) {
+            return $this->variableName($owner) === $variable;
         }
 
         if (($node instanceof MethodCall || $node instanceof NullsafeMethodCall) && in_array($this->methodName($node), static::CHANGES, true)) {
@@ -100,11 +102,9 @@ trait FindsTouches
     }
 
     /**
-     * Determine if the node sets, adds to or counts an attribute through a property or a key.
-     *
-     * @phpstan-assert-if-true Assign|AssignOp|PreInc|PostInc|PreDec|PostDec $node
+     * Get the model whose attribute the node sets, adds to or counts, through a property or a key.
      */
-    protected function isAttributeWrite(Node $node): bool
+    protected function attributeOwner(Node $node): ?Expr
     {
         if (! $node instanceof Assign
             && ! $node instanceof AssignOp
@@ -113,11 +113,18 @@ trait FindsTouches
             && ! $node instanceof PreDec
             && ! $node instanceof PostDec
         ) {
-            return false;
+            return null;
         }
 
-        return $node->var instanceof ArrayDimFetch
-            || $node->var instanceof PropertyFetch
-            || $node->var instanceof NullsafePropertyFetch;
+        $target = $node->var;
+
+        if ($target instanceof ArrayDimFetch
+            || $target instanceof PropertyFetch
+            || $target instanceof NullsafePropertyFetch
+        ) {
+            return $target->var;
+        }
+
+        return null;
     }
 }
