@@ -179,11 +179,17 @@ class NoUnlockedWrites extends Check
     /**
      * Get the positions of the model parameters the method writes as it was handed them.
      *
+     * A public method's write is flagged inside it, so a call to it hands on none.
+     *
      * @param  array<string, list<int>>  $writers
      * @return list<int>
      */
     protected function handedPositions(ClassMethod $method, array $writers): array
     {
+        if ($method->isPublic()) {
+            return [];
+        }
+
         $positions = [];
 
         foreach ($method->params as $position => $param) {

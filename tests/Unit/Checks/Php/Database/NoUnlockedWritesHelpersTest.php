@@ -135,6 +135,39 @@ it('fails a locked write in a public method outside its own transaction, though 
     expect($file->lines(new NoUnlockedWrites))->toBe([18]);
 });
 
+it('flags a write in a public method of the same class once, inside it, not again at each call to it', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<'PHP'
+        <?php
+
+        namespace App\Http\Controllers;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class HolidayController
+        {
+            public function update(Holiday $holiday): void
+            {
+                DB::transaction(fn () => $this->rename($holiday));
+                $this->rename($holiday);
+                $this->forward($holiday);
+            }
+
+            public function rename(Holiday $holiday): void
+            {
+                $holiday->update(['name' => 'Easter']);
+            }
+
+            protected function forward(Holiday $holiday): void
+            {
+                $this->rename($holiday);
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([19]);
+});
+
 it('fails a write in a method of the same class on a copy it re-reads without a lock', function () {
     $file = TestFile::of(Kind::SOURCE, 'app/Http/Controllers/HolidayController.php', <<<'PHP'
         <?php
