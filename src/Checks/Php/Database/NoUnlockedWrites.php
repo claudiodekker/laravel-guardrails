@@ -3,6 +3,7 @@
 namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database;
 
 use ClaudioDekker\LaravelGuardrails\Check;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTouches;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTransactions;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignments;
 use ClaudioDekker\LaravelGuardrails\File;
@@ -35,6 +36,7 @@ use PhpParser\Node\Stmt\ClassMethod;
  */
 class NoUnlockedWrites extends Check
 {
+    use FindsTouches;
     use FindsTransactions;
     use TracesAssignments;
 
@@ -46,7 +48,7 @@ class NoUnlockedWrites extends Check
     /**
      * The model methods that write the record they are called on.
      *
-     * increment(), decrement() and touch() are left out: each is one UPDATE that reads no stale value.
+     * increment() and decrement() are left out: each is one UPDATE that reads no stale value.
      */
     protected const WRITES = ['delete', 'deleteQuietly', 'forceDelete', 'push', 'save', 'saveQuietly', 'update', 'updateQuietly'];
 
@@ -58,7 +60,7 @@ class NoUnlockedWrites extends Check
     /**
      * The query and model methods that read a record from the database and return it.
      */
-    protected const READS = ['find', 'findOr', 'findOrFail', 'findOrNew', 'first', 'firstOr', 'firstOrFail', 'firstWhere', 'fresh', 'refresh', 'sole'];
+    protected const READS = ['find', 'findOr', 'findOrFail', 'findOrNew', 'findSole', 'first', 'firstOr', 'firstOrFail', 'firstWhere', 'fresh', 'refresh', 'sole'];
 
     /**
      * The query methods that lock the rows they read against other writers.
@@ -244,6 +246,10 @@ class NoUnlockedWrites extends Check
         $writes = [];
 
         foreach ($this->calls($method->stmts ?? []) as $call) {
+            if ($this->isTouchAfterChange($method, $call)) {
+                $writes[] = [$call, $this->beforeFluent($call->var)];
+            }
+
             foreach ($this->targets($call, $writers) as $target) {
                 $writes[] = [$call, $target];
             }
