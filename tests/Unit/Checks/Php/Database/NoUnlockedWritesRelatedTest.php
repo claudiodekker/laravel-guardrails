@@ -122,6 +122,51 @@ it('passes an item pushed on a collection, which saves nothing', function (strin
     'a relation in a helper' => '$this->add($holiday, $item)',
 ]);
 
+it('reads a model from the project being judged before the file Composer loads', function () {
+    $check = new NoUnlockedWrites;
+
+    $action = appFile('App\Actions', <<<'PHP'
+        class EditHoliday
+        {
+            public function handle(Holiday $holiday): void
+            {
+                $holiday->guide->save();
+                $holiday->newTranslation('en')->save();
+            }
+        }
+        PHP);
+
+    $model = <<<'PHP'
+        <?php
+
+        namespace ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models;
+
+        class Holiday extends \Illuminate\Database\Eloquent\Model
+        {
+            public function guide(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+            {
+                return $this->belongsTo(HolidayOwner::class);
+            }
+
+            public function newTranslation(string $locale): HolidayTranslation
+            {
+                return $this->translations->firstWhere('locale', $locale);
+            }
+
+            public function translations(): \Illuminate\Database\Eloquent\Relations\HasMany
+            {
+                return $this->hasMany(HolidayTranslation::class);
+            }
+        }
+        PHP;
+
+    $loaded = fileIn(['app/Actions/EditHoliday.php' => $action], 'app/Actions/EditHoliday.php')->lines($check);
+    $judged = fileIn(['app/Actions/EditHoliday.php' => $action, 'app/Models/Holiday.php' => $model], 'app/Actions/EditHoliday.php')->lines($check);
+
+    expect($loaded)->toBe([])
+        ->and($judged)->toBe([14, 15]);
+});
+
 it('flags a related record saved in a helper where the class hands over the unlocked model', function () {
     $file = TestFile::of(Kind::SOURCE, 'app/Actions/EditHoliday.php', appFile('App\Actions', <<<'PHP'
         class EditHoliday

@@ -25,11 +25,11 @@ trait FindsRelatedRecords
     protected const RELATIONS = 'Illuminate\\Database\\Eloquent\\Relations\\';
 
     /**
-     * The declarations of the models, their parents and traits, by lowercase class name.
+     * The declarations read from the files Composer loads, by lowercase class name.
      *
      * @var array<string, ClassLike|null>
      */
-    protected array $modelClasses = [];
+    protected array $loadedClasses = [];
 
     /**
      * Whether each model method returns a related record, by its class and name.
@@ -170,10 +170,17 @@ trait FindsRelatedRecords
             return null;
         }
 
-        $find = fn (string $name) => $this->modelClasses[strtolower($name)] ??= $this->declarationOf($name);
-        $declaring = $this->declaringClass($class, $name, $find);
+        $declaring = $this->declaringClass($class, $name, $this->modelDeclaration(...));
         $method = $declaring?->getMethod($name);
 
         return $declaring === null || $method === null ? null : new MethodScope($class, $declaring, $method, ['this']);
+    }
+
+    /**
+     * Find the declaration of a model, its parent or trait.
+     */
+    protected function modelDeclaration(string $class): ?ClassLike
+    {
+        return $this->sourceClass($class) ?? $this->loadedClasses[strtolower($class)] ??= $this->declarationOf($class);
     }
 }
