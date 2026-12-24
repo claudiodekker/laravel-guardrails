@@ -299,13 +299,13 @@ class NoUnlockedWrites extends Check
         $variable = $this->variableName($target);
 
         if ($variable === null) {
-            return $this->copyMessage([$target], $names, $inTransaction);
+            return $this->copyMessage($method, [$target], $names, $inTransaction);
         }
 
         foreach ($this->valuesAt($method, $write, $variable) as $value) {
             $message = $value === null
                 ? $this->handedMessage($method, $variable, $names)
-                : $this->copyMessage([$value], $names, $inTransaction, $variable);
+                : $this->copyMessage($method, [$value], $names, $inTransaction, $variable);
 
             if ($message !== null) {
                 return $message;
@@ -335,11 +335,11 @@ class NoUnlockedWrites extends Check
      * @param  list<Expr>  $values
      * @param  array<int, string>  $names
      */
-    protected function copyMessage(array $values, array $names, bool $inTransaction, ?string $variable = null): ?string
+    protected function copyMessage(ClassMethod $method, array $values, array $names, bool $inTransaction, ?string $variable = null): ?string
     {
         foreach ($values as $value) {
             foreach ($this->outcomes($value) as $outcome) {
-                $message = $this->outcomeMessage($outcome, $names, $inTransaction, $variable);
+                $message = $this->outcomeMessage($method, $outcome, $names, $inTransaction, $variable);
 
                 if ($message !== null) {
                     return $message;
@@ -357,10 +357,10 @@ class NoUnlockedWrites extends Check
      *
      * @param  array<int, string>  $names
      */
-    protected function outcomeMessage(Expr $outcome, array $names, bool $inTransaction, ?string $variable): ?string
+    protected function outcomeMessage(ClassMethod $method, Expr $outcome, array $names, bool $inTransaction, ?string $variable): ?string
     {
         if ($outcome instanceof CallLike && $this->isTransaction($outcome)) {
-            return $this->copyMessage($this->returned($outcome), $names, inTransaction: false, variable: $variable);
+            return $this->copyMessage($method, $this->returned($outcome), $names, inTransaction: false, variable: $variable);
         }
 
         $model = $this->beforeFluent($outcome);
@@ -377,15 +377,15 @@ class NoUnlockedWrites extends Check
             return null;
         }
 
-        return $this->readMessage($model, $read, $variable ?? $from, $inTransaction);
+        return $this->readMessage($method, $model, $read, $variable ?? $from, $inTransaction);
     }
 
     /**
      * Get the message for a re-read of a handed model's row, by the lock it takes and where it is written.
      */
-    protected function readMessage(Expr $model, string $read, string $variable, bool $inTransaction): ?string
+    protected function readMessage(ClassMethod $method, Expr $model, string $read, string $variable, bool $inTransaction): ?string
     {
-        if ($this->isLocked($model)) {
+        if ($this->isReadUnderLock($method, $model)) {
             return $inTransaction ? null : static::OUTSIDE;
         }
 
@@ -450,6 +450,41 @@ class NoUnlockedWrites extends Check
         }
 
         return null;
+    }
+
+    /**
+     * Determine if the read locks its row, itself or through the variable it reads from.
+     *
+     * @param  list<Expr>  $seen  the variables already looked into, so one assigned from itself ends the search
+     */
+    protected function isReadUnderLock(ClassMethod $method, Expr $read, array $seen = []): bool
+    {
+        if ($this->isLocked($read)) {
+            return true;
+        }
+
+        $origin = $this->origin($read);
+        $variable = $this->variableName($origin);
+
+        if ($variable === null || in_array($origin, $seen, true)) {
+            return false;
+        }
+
+        foreach ($this->valuesAt($method, $origin, $variable) as $value) {
+            $outcomes = $value === null ? [] : $this->outcomes($value);
+
+            if ($outcomes === []) {
+                return false;
+            }
+
+            foreach ($outcomes as $outcome) {
+                if (! $this->isReadUnderLock($method, $outcome, [...$seen, $origin])) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
