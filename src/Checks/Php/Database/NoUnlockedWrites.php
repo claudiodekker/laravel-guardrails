@@ -6,6 +6,7 @@ use ClaudioDekker\LaravelGuardrails\Check;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsModels;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTouches;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTransactions;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FollowsChains;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignments;
 use ClaudioDekker\LaravelGuardrails\File;
 use ClaudioDekker\LaravelGuardrails\Kind;
@@ -39,6 +40,7 @@ class NoUnlockedWrites extends Check
     use FindsModels;
     use FindsTouches;
     use FindsTransactions;
+    use FollowsChains;
     use TracesAssignments;
 
     /**
@@ -52,11 +54,6 @@ class NoUnlockedWrites extends Check
      * increment() and decrement() are left out: each is one UPDATE that reads no stale value.
      */
     protected const WRITES = ['delete', 'deleteQuietly', 'forceDelete', 'push', 'save', 'saveQuietly', 'update', 'updateQuietly'];
-
-    /**
-     * The model methods that return the model itself, so a write may follow them.
-     */
-    protected const FLUENT = ['fill', 'forceFill', 'load', 'loadMissing', 'setAttribute'];
 
     /**
      * The query and model methods that read a record from the database and return it.
@@ -481,61 +478,6 @@ class NoUnlockedWrites extends Check
         $variable = $this->variableName($expr);
 
         return in_array($variable, $names, true) ? $variable : null;
-    }
-
-    /**
-     * Get the calls of the chain the value is, from the last to the first.
-     *
-     * @return list<MethodCall|NullsafeMethodCall|StaticCall>
-     */
-    protected function chain(Expr $value): array
-    {
-        $calls = [];
-
-        while ($value instanceof MethodCall || $value instanceof NullsafeMethodCall) {
-            $calls[] = $value;
-            $value = $value->var;
-        }
-
-        if ($value instanceof StaticCall) {
-            $calls[] = $value;
-        }
-
-        return $calls;
-    }
-
-    /**
-     * Get the names of the methods the chain calls.
-     *
-     * @return list<string>
-     */
-    protected function calledMethods(Expr $value): array
-    {
-        return array_map($this->methodName(...), $this->chain($value));
-    }
-
-    /**
-     * Follow the chain of method calls back to the expression it starts from.
-     */
-    protected function origin(Expr $expr): Expr
-    {
-        while ($expr instanceof MethodCall || $expr instanceof NullsafeMethodCall) {
-            $expr = $expr->var;
-        }
-
-        return $expr;
-    }
-
-    /**
-     * Follow fluent model calls back to the model they return.
-     */
-    protected function beforeFluent(Expr $expr): Expr
-    {
-        while (($expr instanceof MethodCall || $expr instanceof NullsafeMethodCall) && in_array($this->methodName($expr), static::FLUENT, true)) {
-            $expr = $expr->var;
-        }
-
-        return $expr;
     }
 
     /**
