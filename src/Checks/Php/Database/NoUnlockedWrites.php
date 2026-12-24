@@ -387,7 +387,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the message for a re-read of a handed model's row, by the lock it takes and where it is written.
+     * Get the message for writing a re-read copy.
      */
     protected function readMessage(ClassMethod $method, Expr $model, string $read, string $variable, bool $inTransaction): ?string
     {
@@ -433,7 +433,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the name of the model whose row the chain reads, through the model itself or a query that names it.
+     * Get the name of the model the chain re-reads.
      *
      * @param  array<int, string>  $names
      */
