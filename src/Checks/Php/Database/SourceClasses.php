@@ -21,6 +21,13 @@ class SourceClasses
     protected array $paths;
 
     /**
+     * The paths of the source files, by file name in lowercase.
+     *
+     * @var array<string, list<string>>
+     */
+    protected array $named = [];
+
+    /**
      * The classes of each file parsed so far, by its path.
      *
      * @var array<string, list<ClassLike>>
@@ -38,6 +45,10 @@ class SourceClasses
                 && ! File::isSkippedPath($path)
                 && $project->layout()->kindOf($path) === Kind::SOURCE,
         ));
+
+        foreach ($this->paths as $path) {
+            $this->named[strtolower(basename($path))][] = $path;
+        }
     }
 
     /**
@@ -45,13 +56,9 @@ class SourceClasses
      */
     public function find(string $class): ?ClassLike
     {
-        $file = $this->shortName($class).'.php';
+        $file = strtolower($this->shortName($class)).'.php';
 
-        foreach ($this->paths as $path) {
-            if (strcasecmp(basename($path), $file) !== 0) {
-                continue;
-            }
-
+        foreach ($this->named[$file] ?? [] as $path) {
             foreach ($this->classesIn($path) as $found) {
                 if (strcasecmp((string) $found->namespacedName?->toString(), $class) === 0) {
                     return $found;
