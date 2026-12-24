@@ -92,11 +92,11 @@ class Holiday extends Model
     }
 
     /**
-     * Get the owner, read once.
+     * Get a copy to change, naming its owner through a callback.
      */
-    public function cachedOwner(): HolidayOwner
+    public function draft(): self
     {
-        return once(function () {
+        return tap($this->replicate(), function () {
             return $this->owner;
         });
     }

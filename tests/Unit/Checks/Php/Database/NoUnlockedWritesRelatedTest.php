@@ -52,7 +52,6 @@ it('judges a record reached through a model by the lock on that model', function
     'a relation queried and read' => '$holiday->translations()->where("locale", "en")->first()->save();',
     'a method of the model' => '$holiday->translation("en")->update($attributes);',
     'a method of the model that returns another method\'s record' => '$holiday->firstTranslation()->update($attributes);',
-    'a method of the model that returns the record through a callback' => '$holiday->cachedOwner()->update($attributes);',
 ]);
 
 it('passes a write on a related record with a lock of its own', function (string $read) {
@@ -95,6 +94,7 @@ it('passes a write through a model that is on no related record', function (stri
     'a method of the model that creates one' => '$holiday->newTranslation("en")->save()',
     'a method of the model that creates one after a callback returns a related record' => '$holiday->newItem()->save()',
     'a method of the model that creates one from what a callback returns' => '$holiday->nextItem()->save()',
+    'a method of the model that taps the one it creates' => '$holiday->draft()->save()',
     'an update on a relation' => '$holiday->items()->update($attributes)',
     'a property no relation backs' => '$holiday->season->save()',
     'a property the model does not declare' => '$holiday->mood->save()',

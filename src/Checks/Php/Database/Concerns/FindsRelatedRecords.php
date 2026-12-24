@@ -103,7 +103,7 @@ trait FindsRelatedRecords
             return $method->returnType instanceof Name && str_starts_with($method->returnType->toString(), static::RELATIONS);
         }
 
-        foreach ($this->returnedBy($method) as $returned) {
+        foreach ($this->returnedIn($this->ownNodes($method->stmts ?? [])) as $returned) {
             $calls = $this->chain($returned);
             $first = end($calls);
             $argument = $first === false ? null : ($first->getRawArgs()[0] ?? null);
@@ -161,7 +161,7 @@ trait FindsRelatedRecords
      */
     protected function returnsReached(MethodScope $method): bool
     {
-        foreach ($this->returnedBy($method->method) as $returned) {
+        foreach ($this->returnedIn($this->ownNodes($method->method->stmts ?? [])) as $returned) {
             foreach ($this->sources($method, $returned, inTransaction: true) as $source) {
                 if ($source->handed === 'this' || $source->readFrom === 'this') {
                     return true;
