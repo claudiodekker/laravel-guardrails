@@ -80,6 +80,28 @@ class Holiday extends Model
     }
 
     /**
+     * Make the next item for the owner without saving it.
+     */
+    public function nextItem(): HolidayItem
+    {
+        return $this->items()->make([
+            'owner_id' => rescue(function () {
+                return $this->owner;
+            })?->getKey(),
+        ]);
+    }
+
+    /**
+     * Get the owner, read once.
+     */
+    public function cachedOwner(): HolidayOwner
+    {
+        return once(function () {
+            return $this->owner;
+        });
+    }
+
+    /**
      * Get a translation under a lock.
      */
     public function lockedTranslation(): HolidayTranslation

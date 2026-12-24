@@ -88,7 +88,27 @@ trait FindsTransactions
 
         foreach ($this->ownNodes($function->stmts ?? []) as $node) {
             if ($node instanceof Return_ && $node->expr !== null) {
-                $values[] = $node->expr;
+                array_push($values, $node->expr, ...$this->returnedByCallbacks($node->expr));
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * Get the values returned by the callbacks a returned call is handed.
+     *
+     * @return list<Expr>
+     */
+    protected function returnedByCallbacks(Expr $returned): array
+    {
+        $values = [];
+
+        foreach ($this->outcomes($returned) as $outcome) {
+            foreach ($outcome instanceof CallLike ? $outcome->getRawArgs() : [] as $argument) {
+                if ($argument instanceof Arg && $argument->value instanceof Closure) {
+                    array_push($values, ...$this->returnedBy($argument->value));
+                }
             }
         }
 

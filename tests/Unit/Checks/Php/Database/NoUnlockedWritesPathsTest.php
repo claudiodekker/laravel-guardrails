@@ -84,6 +84,8 @@ it('fails a write on a copy returned from a transaction that has ended', functio
 })->with([
     'a re-read without a lock' => 'DB::transaction(fn () => Holiday::find($holiday->id))',
     'a re-read under a lock' => 'DB::transaction(function () use ($holiday) { return Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail(); })',
+    'the handed model a callback returns' => 'DB::transaction(function () use ($holiday) { return retry(3, function () use ($holiday) { return $holiday; }); })',
+    'the handed model a callback returns on one path' => 'DB::transaction(function () use ($holiday, $attributes) { return $attributes === [] ? null : retry(3, function () use ($holiday) { return $holiday; }); })',
 ]);
 
 it('fails a write on the model that is re-read under a lock on only some paths to it', function (string $read) {
