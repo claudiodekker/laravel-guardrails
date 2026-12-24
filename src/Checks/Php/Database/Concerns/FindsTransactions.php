@@ -11,6 +11,7 @@ use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
@@ -85,7 +86,7 @@ trait FindsTransactions
     {
         $values = [];
 
-        foreach ($this->bodyNodes($function->stmts ?? []) as $node) {
+        foreach ($this->bodyNodes($function->stmts ?? [], withFunctions: false) as $node) {
             if ($node instanceof Return_ && $node->expr !== null) {
                 $values[] = $node->expr;
             }
@@ -232,15 +233,16 @@ trait FindsTransactions
      * A class declared inside a method, such as an anonymous class, is judged as a class of its own.
      *
      * @param  array<mixed>  $nodes
+     * @param  bool  $withFunctions  whether to read the functions declared inside them too
      * @return list<Node>
      */
-    protected function bodyNodes(array $nodes): array
+    protected function bodyNodes(array $nodes, bool $withFunctions = true): array
     {
         $found = [];
 
         foreach ($nodes as $node) {
             if (is_array($node)) {
-                array_push($found, ...$this->bodyNodes($node));
+                array_push($found, ...$this->bodyNodes($node, $withFunctions));
 
                 continue;
             }
@@ -249,10 +251,14 @@ trait FindsTransactions
                 continue;
             }
 
+            if (! $withFunctions && $node instanceof FunctionLike) {
+                continue;
+            }
+
             $found[] = $node;
 
             foreach ($node->getSubNodeNames() as $name) {
-                array_push($found, ...$this->bodyNodes([$node->{$name}]));
+                array_push($found, ...$this->bodyNodes([$node->{$name}], $withFunctions));
             }
         }
 

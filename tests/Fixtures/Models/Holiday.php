@@ -68,6 +68,18 @@ class Holiday extends Model
     }
 
     /**
+     * Make an item for the owner without saving it.
+     */
+    public function newItem(): HolidayItem
+    {
+        $owner = rescue(function () {
+            return $this->owner;
+        });
+
+        return $this->items()->make(['owner_id' => $owner?->getKey()]);
+    }
+
+    /**
      * Get a translation under a lock.
      */
     public function lockedTranslation(): HolidayTranslation

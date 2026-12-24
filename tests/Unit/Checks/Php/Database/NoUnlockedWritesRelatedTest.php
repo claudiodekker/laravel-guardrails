@@ -92,6 +92,7 @@ it('passes a write through a model that is on no related record', function (stri
     'a replica of a related record' => '$holiday->owner->replicate()->save()',
     'a new record' => '$copy = new Holiday; $copy->save()',
     'a method of the model that creates one' => '$holiday->newTranslation("en")->save()',
+    'a method of the model that creates one after a callback returns a related record' => '$holiday->newItem()->save()',
     'an update on a relation' => '$holiday->items()->update($attributes)',
     'a property no relation backs' => '$holiday->season->save()',
     'a property the model does not declare' => '$holiday->mood->save()',
