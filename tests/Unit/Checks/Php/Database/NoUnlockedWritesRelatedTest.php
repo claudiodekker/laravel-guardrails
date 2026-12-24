@@ -1,0 +1,121 @@
+<?php
+
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\NoUnlockedWrites;
+use ClaudioDekker\LaravelGuardrails\Kind;
+use ClaudioDekker\LaravelGuardrails\Testing\TestFile;
+
+it('names the handed model in the fix for a write on a record reached through it', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/TranslateHoliday.php', appFile('App\Actions', <<<'PHP'
+        class TranslateHoliday
+        {
+            public function handle(Holiday $holiday, string $locale, array $texts): void
+            {
+                $saved = $holiday->translation($locale) ?? $holiday->translations()->make(['locale' => $locale]);
+
+                $saved->fill($texts)->save();
+            }
+        }
+        PHP));
+
+    expect($file->reports(new NoUnlockedWrites))->toBe([
+        ['line' => 16, 'message' => 'Re-read [$holiday] with lockForUpdate() inside DB::transaction() and reach the record through that copy, so its lock protects the record.'],
+    ]);
+});
+
+it('judges a record reached through a model by the lock on that model', function (string $body) {
+    $file = fn (string $setup) => TestFile::of(Kind::SOURCE, 'app/Actions/EditHoliday.php', appFile('App\Actions', <<<PHP
+        class EditHoliday
+        {
+            public function handle(Holiday \$holiday, array \$attributes): void
+            {
+                DB::transaction(function () use (\$holiday, \$attributes) {
+                    {$setup}
+                    {$body}
+                });
+            }
+        }
+        PHP));
+
+    $lock = '$holiday = Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail();';
+
+    expect($file('//')->lines(new NoUnlockedWrites))->toBe([16])
+        ->and($file($lock)->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'a relation read as a property' => '$holiday->owner->update($attributes);',
+    'a relation without a return type' => '$holiday->items->first()->update($attributes);',
+    'each record of a relation' => 'foreach ($holiday->items as $item) { $item->update($attributes); }',
+    'each record of a queried relation' => 'foreach ($holiday->items()->get() as $item) { $item->update($attributes); }',
+    'a record picked out of a relation' => '$item = $holiday->translations->firstWhere("locale", "en"); $item->save();',
+    'a record picked by its key' => '$holiday->translations[0]->save();',
+    'a record picked out of a relation in a variable' => '$items = $holiday->translations; $items->first()->save();',
+    'a relation queried and read' => '$holiday->translations()->where("locale", "en")->first()->save();',
+    'a method of the model' => '$holiday->translation("en")->update($attributes);',
+    'a method of the model that returns another method\'s record' => '$holiday->firstTranslation()->update($attributes);',
+]);
+
+it('passes a write on a related record with a lock of its own', function (string $read) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/EditHoliday.php', appFile('App\Actions', <<<PHP
+        class EditHoliday
+        {
+            public function handle(Holiday \$holiday, array \$attributes): void
+            {
+                DB::transaction(function () use (\$holiday, \$attributes) {
+                    {$read}->update(\$attributes);
+                });
+            }
+        }
+        PHP));
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'a locked query on the relation' => '$holiday->translations()->lockForUpdate()->first()',
+    'a method of the model that locks it' => '$holiday->lockedTranslation()',
+]);
+
+it('passes a write through a model that is on no related record', function (string $body) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/EditHoliday.php', appFile('App\Actions', <<<PHP
+        class EditHoliday
+        {
+            public function handle(Holiday \$holiday, array \$attributes): void
+            {
+                {$body};
+            }
+        }
+        PHP));
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'make() on a relation' => '$holiday->translations()->make($attributes)->save()',
+    'create() on a relation' => '$holiday->translations()->create($attributes)->save()',
+    'a replica' => '$holiday->replicate()->save()',
+    'a replica of a related record' => '$holiday->owner->replicate()->save()',
+    'a new record' => '$copy = new Holiday; $copy->save()',
+    'a method of the model that creates one' => '$holiday->newTranslation("en")->save()',
+    'an update on a relation' => '$holiday->items()->update($attributes)',
+    'a property no relation backs' => '$holiday->season->save()',
+    'a property the model does not declare' => '$holiday->mood->save()',
+]);
+
+it('flags a related record saved in a helper where the class hands over the unlocked model', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/EditHoliday.php', appFile('App\Actions', <<<'PHP'
+        class EditHoliday
+        {
+            public function handle(Holiday $holiday, array $attributes): void
+            {
+                DB::transaction(function () use ($holiday, $attributes) {
+                    $locked = Holiday::query()->whereKey($holiday->id)->lockForUpdate()->firstOrFail();
+
+                    $this->assign($attributes, holiday: $locked);
+                    $this->assign(holiday: $holiday, attributes: $attributes);
+                });
+            }
+
+            private function assign(array $attributes, Holiday $holiday): void
+            {
+                $holiday->owner->update($attributes);
+            }
+        }
+        PHP));
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([18]);
+});

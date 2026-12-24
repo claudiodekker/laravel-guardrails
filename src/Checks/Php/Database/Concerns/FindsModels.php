@@ -6,6 +6,7 @@ use Composer\Autoload\ClassLoader;
 use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
@@ -53,6 +54,16 @@ trait FindsModels
      */
     protected function parentOf(string $class): ?string
     {
+        $declaration = $this->declarationOf($class);
+
+        return $declaration instanceof Class_ ? $declaration->extends?->toString() : null;
+    }
+
+    /**
+     * Get the declaration of the class, from its file.
+     */
+    protected function declarationOf(string $class): ?ClassLike
+    {
         $path = $this->classFile($class);
 
         if ($path === null) {
@@ -61,10 +72,10 @@ trait FindsModels
 
         $declaration = (new NodeFinder)->findFirst(
             $this->statementsIn($path),
-            fn (Node $node) => $node instanceof Class_ && strcasecmp((string) $node->namespacedName?->toString(), $class) === 0,
+            fn (Node $node) => $node instanceof ClassLike && strcasecmp((string) $node->namespacedName?->toString(), $class) === 0,
         );
 
-        return $declaration instanceof Class_ ? $declaration->extends?->toString() : null;
+        return $declaration instanceof ClassLike ? $declaration : null;
     }
 
     /**

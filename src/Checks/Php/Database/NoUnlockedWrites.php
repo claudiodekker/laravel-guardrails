@@ -5,14 +5,15 @@ namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database;
 use ClaudioDekker\LaravelGuardrails\Check;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsHandedProperties;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsModels;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsRelatedRecords;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTouches;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTransactions;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FollowsCalls;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FollowsChains;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignments;
 use ClaudioDekker\LaravelGuardrails\File;
 use ClaudioDekker\LaravelGuardrails\Kind;
 use ClaudioDekker\LaravelGuardrails\Violation;
-use PhpParser\Node\Arg;
 use PhpParser\Node\ArrayItem;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Array_;
@@ -41,8 +42,10 @@ class NoUnlockedWrites extends Check
 {
     use FindsHandedProperties;
     use FindsModels;
+    use FindsRelatedRecords;
     use FindsTouches;
     use FindsTransactions;
+    use FollowsCalls;
     use FollowsChains;
     use TracesAssignments;
 
@@ -79,6 +82,11 @@ class NoUnlockedWrites extends Check
     protected const UNLOCKED = 'Re-read [$%s] with lockForUpdate(): %s() takes no lock.';
 
     /**
+     * The message for a write on a record reached through a handed model, naming that model's variable or property.
+     */
+    protected const RELATED = 'Re-read [$%s] with lockForUpdate() inside DB::transaction() and reach the record through that copy, so its lock protects the record.';
+
+    /**
      * The message for a write on a locked copy outside a transaction.
      */
     protected const OUTSIDE = 'Move the locked re-read and the write inside DB::transaction(): outside one, the lock is released as soon as the read returns.';
@@ -111,7 +119,7 @@ class NoUnlockedWrites extends Check
      */
     public function explanation(): string
     {
-        return 'A model a method is handed, such as a route-bound $holiday, was read without a lock, so two requests at once can both write a stale copy. This flags a public method that writes such a model, or a copy read without lockForUpdate() or lock(), itself or through a method of its class, and a locked copy written outside DB::transaction(). Each failure names its fix. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']). A model on a property, such as a job\'s $this->holiday, is checked too. A model handed to another class is not seen.';
+        return 'A model a method is handed, such as a route-bound $holiday or a job\'s $this->holiday, was read without a lock, so two requests can both write a stale copy. This flags a public method that writes it, or an unlocked copy, and a locked copy written outside DB::transaction(). A related record follows its model\'s lock. A model handed to another class is not seen. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']).';
     }
 
     /**
@@ -134,126 +142,80 @@ class NoUnlockedWrites extends Check
         $violations = [];
 
         foreach ($file->findInstanceOf(ClassLike::class) as $class) {
-            array_push($violations, ...$this->violationsIn($class->getMethods(), $this->handedProperties($class)));
+            foreach ($this->scopes($class) as $scope) {
+                array_push($violations, ...$this->violationsIn($scope));
+            }
         }
 
         return $violations;
     }
 
     /**
-     * Get a violation at each unlocked write in the methods of one class.
+     * Get a violation at each unlocked write in the method.
      *
-     * @param  list<ClassMethod>  $methods
-     * @param  list<string>  $properties
      * @return list<Violation>
      */
-    protected function violationsIn(array $methods, array $properties): array
+    protected function violationsIn(MethodScope $scope): array
     {
-        $writers = $this->writingPositions($methods);
-        $helpers = $this->helpersInTransaction($methods);
         $violations = [];
 
-        foreach ($methods as $method) {
-            $names = [...$this->modelParameters($method), ...$properties];
-            $calledInTransaction = in_array($method->name->toString(), $helpers, true);
+        foreach ($this->directWrites($scope) as [$write, $target]) {
+            $violations[] = $this->violationAt($scope, $write, $target);
+        }
 
-            if ($names === []) {
+        foreach ($this->handovers($scope) as [$call, $argument, $callee, $position]) {
+            if ($callee->saves[$position] ??= $this->saves($callee, $position)) {
+                $violations[] = $this->violationAt($scope, $call, $argument);
+            }
+        }
+
+        return array_values(array_filter($violations));
+    }
+
+    /**
+     * Get the violation of a write whose record may not be locked, or null when it is safe.
+     */
+    protected function violationAt(MethodScope $scope, Expr $write, Expr $target): ?Violation
+    {
+        foreach ($this->sources($scope, $target, $this->runsInTransaction($scope, $write)) as $source) {
+            if ($source->message === null || ! $this->isJudgedHere($scope, $source)) {
                 continue;
             }
 
-            foreach ($this->writes($method, $writers) as [$write, $target]) {
-                $inTransaction = $calledInTransaction || $this->isInTransaction($method, $write);
-
-                $message = $this->messageFor($method, $write, $target, $names, $inTransaction);
-
-                if ($message !== null) {
-                    $violations[] = Violation::at($write, $message);
-                }
-            }
+            return Violation::at($write, $source->message);
         }
 
-        return $violations;
+        return null;
     }
 
     /**
-     * Get, for each method, the positions of the model parameters it writes as it was handed them, directly or through another method.
-     *
-     * @param  list<ClassMethod>  $methods
-     * @return array<string, list<int>>
+     * Determine if the unlocked source is judged in the method, and not at its callers.
      */
-    protected function writingPositions(array $methods): array
+    protected function isJudgedHere(MethodScope $scope, RecordSource $source): bool
     {
-        $writers = [];
+        if ($source->handed === null) {
+            return $source->readFrom !== null;
+        }
 
-        do {
-            $before = $writers;
-
-            foreach ($methods as $method) {
-                $writers[$method->name->toString()] = $this->handedPositions($method, $writers);
-            }
-        } while ($writers !== $before);
-
-        return $writers;
+        return $scope->method->isPublic() || $this->isPropertyName($source->handed);
     }
 
     /**
-     * Get the positions of the model parameters the method writes as it was handed them.
+     * Get each call in the method that writes a record, with the record.
      *
-     * A public method's write is flagged inside it, so a call to it hands on none.
-     *
-     * @param  array<string, list<int>>  $writers
-     * @return list<int>
-     */
-    protected function handedPositions(ClassMethod $method, array $writers): array
-    {
-        if ($method->isPublic()) {
-            return [];
-        }
-
-        $positions = [];
-
-        foreach ($method->params as $position => $param) {
-            if ($this->isModelTyped($param) && $this->writesHanded($method, $this->nameOf($param), $writers)) {
-                $positions[] = $position;
-            }
-        }
-
-        return $positions;
-    }
-
-    /**
-     * Determine if the method writes the variable while it may still hold the value the method was handed.
-     *
-     * @param  array<string, list<int>>  $writers
-     */
-    protected function writesHanded(ClassMethod $method, string $variable, array $writers): bool
-    {
-        foreach ($this->writes($method, $writers) as [$write, $target]) {
-            if ($this->variableName($target) === $variable && $this->isStillHanded($method, $write, $variable)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Get each write in the method, with the expression it writes.
-     *
-     * @param  array<string, list<int>>  $writers
      * @return list<array{Expr, Expr}>
      */
-    protected function writes(ClassMethod $method, array $writers): array
+    protected function directWrites(MethodScope $scope): array
     {
         $writes = [];
 
-        foreach ($this->calls($method->stmts ?? []) as $call) {
-            if ($this->isTouchAfterChange($method, $call)) {
-                $writes[] = [$call, $this->beforeFluent($call->var)];
+        foreach ($this->calls($scope->method) as $call) {
+            if ($call instanceof StaticCall) {
+                continue;
             }
 
-            foreach ($this->targets($call, $writers) as $target) {
-                $writes[] = [$call, $target];
+            if (in_array($this->methodName($call), static::WRITES, true) || $this->isTouchAfterChange($scope->method, $call)) {
+                $writes[] = [$call, $call->var];
             }
         }
 
@@ -261,145 +223,125 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the expressions the call writes: the model a write is called on, or each argument a method of the same class writes.
+     * Get the sources of the records the value may be.
      *
-     * @param  array<string, list<int>>  $writers
-     * @return list<Expr>
+     * @param  list<Expr>  $seen  the expressions already followed, so a variable assigned from itself ends the search
+     * @return list<RecordSource>
      */
-    protected function targets(MethodCall|NullsafeMethodCall|StaticCall $call, array $writers): array
+    protected function sources(MethodScope $scope, Expr $value, bool $inTransaction, ?string $variable = null, array $seen = []): array
     {
-        $name = $this->methodName($call);
+        $sources = [];
 
-        if (! $call instanceof StaticCall && in_array($name, static::WRITES, true)) {
-            return [$this->beforeFluent($call->var)];
+        foreach ($this->outcomes($value) as $outcome) {
+            array_push($sources, ...$this->outcomeSources($scope, $outcome, $inTransaction, $variable, $seen));
         }
 
-        if (! $this->isOwnCall($call)) {
-            return [];
-        }
-
-        $targets = [];
-
-        foreach ($writers[$name] ?? [] as $position) {
-            $argument = $call->args[$position] ?? null;
-
-            if ($argument instanceof Arg) {
-                $targets[] = $argument->value;
-            }
-        }
-
-        return $targets;
+        return $sources;
     }
 
     /**
-     * Get the message for a write, or null when it is safe.
-     *
-     * A non-public method's handed model is judged where the class calls it.
-     *
-     * @param  array<int, string>  $names
-     */
-    protected function messageFor(ClassMethod $method, Expr $write, Expr $target, array $names, bool $inTransaction): ?string
-    {
-        $variable = $this->variableName($target);
-
-        if ($variable === null) {
-            return $this->copyMessage($method, [$target], $names, $inTransaction);
-        }
-
-        if ($this->isPropertyName($variable) && ! in_array($variable, $names, true)) {
-            return null;
-        }
-
-        foreach ($this->valuesAt($method, $write, $variable) as $value) {
-            $message = $value === null
-                ? $this->handedMessage($method, $variable, $names)
-                : $this->copyMessage($method, [$value], $names, $inTransaction, $variable);
-
-            if ($message !== null) {
-                return $message;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Get the message for a write on a handed model.
-     *
-     * @param  array<int, string>  $names
-     */
-    protected function handedMessage(ClassMethod $method, string $variable, array $names): ?string
-    {
-        $isJudgedHere = $method->isPublic() || $this->isPropertyName($variable);
-
-        return $isJudgedHere && in_array($variable, $names, true) ? sprintf(static::HANDED, $variable) : null;
-    }
-
-    /**
-     * Get the message for the first of the values that may be a copy of a handed model, not re-read under a lock inside the write's transaction.
-     *
-     * @param  list<Expr>  $values
-     * @param  array<int, string>  $names
-     */
-    protected function copyMessage(ClassMethod $method, array $values, array $names, bool $inTransaction, ?string $variable = null): ?string
-    {
-        foreach ($values as $value) {
-            foreach ($this->outcomes($value) as $outcome) {
-                $message = $this->outcomeMessage($method, $outcome, $names, $inTransaction, $variable);
-
-                if ($message !== null) {
-                    return $message;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Get the message for an outcome that is a handed model or a copy of it, not re-read under a lock inside the write's transaction.
+     * Get the sources of the records one outcome may be.
      *
      * A copy a transaction returns is judged as written outside it, since its lock ends with that transaction.
      *
-     * @param  array<int, string>  $names
+     * @param  list<Expr>  $seen
+     * @return list<RecordSource>
      */
-    protected function outcomeMessage(ClassMethod $method, Expr $outcome, array $names, bool $inTransaction, ?string $variable): ?string
+    protected function outcomeSources(MethodScope $scope, Expr $outcome, bool $inTransaction, ?string $variable, array $seen): array
     {
         if ($outcome instanceof CallLike && $this->isTransaction($outcome)) {
-            return $this->copyMessage($method, $this->returned($outcome), $names, inTransaction: false, variable: $variable);
+            return array_merge(...array_map(
+                fn (Expr $returned) => $this->sources($scope, $returned, inTransaction: false, variable: $variable, seen: $seen),
+                $this->returned($outcome),
+            ));
         }
 
-        $model = $this->beforeFluent($outcome);
-        $handed = $this->variableName($model);
+        $record = $this->pickedFrom($outcome);
 
-        if ($handed !== null) {
-            return in_array($handed, $names, true) ? sprintf(static::HANDED, $handed) : null;
+        if (in_array($record, $seen, true)) {
+            return [];
         }
 
-        $read = $this->readCall($model);
-        $from = $this->readFrom($model, $names);
+        $seen[] = $record;
+        $parent = $this->relatedParent($scope, $record);
 
-        if ($read === null || $from === null) {
-            return null;
+        if ($parent !== null) {
+            return $this->relatedSources($scope, $parent, $inTransaction, $seen);
         }
 
-        return $this->readMessage($method, $model, $read, $variable ?? $from, $inTransaction);
+        $name = $this->variableName($record);
+
+        if ($name === null) {
+            return $this->readSources($scope, $record, $inTransaction, $variable, $seen);
+        }
+
+        return $this->variableSources($scope, $record, $name, $inTransaction, $variable, $seen);
     }
 
     /**
-     * Get the message for writing a re-read copy.
+     * Get the sources of the records a variable or property may hold.
+     *
+     * @param  list<Expr>  $seen
+     * @return list<RecordSource>
      */
-    protected function readMessage(ClassMethod $method, Expr $model, string $read, string $variable, bool $inTransaction): ?string
+    protected function variableSources(MethodScope $scope, Expr $record, string $name, bool $inTransaction, ?string $variable, array $seen): array
     {
-        if ($this->isReadUnderLock($method, $model)) {
-            return $inTransaction ? null : static::OUTSIDE;
+        $isHanded = in_array($name, $scope->names, true);
+        $sources = [];
+
+        foreach ($this->valuesAt($scope->method, $record, $name) as $value) {
+            if ($value !== null) {
+                array_push($sources, ...$this->sources($scope, $value, $inTransaction, $variable ?? $name, $seen));
+
+                continue;
+            }
+
+            $sources[] = $isHanded ? new RecordSource(sprintf(static::HANDED, $name), handed: $name) : new RecordSource;
         }
 
-        if (in_array('sharedLock', $this->calledMethods($model), true)) {
-            return static::SHARED;
+        if ($isHanded || ! $this->isPropertyName($name)) {
+            return $sources;
         }
 
-        return sprintf(static::UNLOCKED, $variable, $read);
+        return array_map(fn (RecordSource $source) => $source->isLocked ? $source : new RecordSource, $sources);
+    }
+
+    /**
+     * Get the sources of the records a chain of calls returns.
+     *
+     * Only a read of a row is a copy: a record created through a model, and a query that writes in one statement, are none.
+     *
+     * @param  list<Expr>  $seen
+     * @return list<RecordSource>
+     */
+    protected function readSources(MethodScope $scope, Expr $record, bool $inTransaction, ?string $variable, array $seen): array
+    {
+        $read = $this->readCall($record);
+        $from = in_array($read, [null, 'get'], true) ? null : $this->readFrom($record, $scope->names);
+
+        if ($this->isLocked($record) || ($read !== null && $this->isReadUnderLock($scope->method, $record))) {
+            return [$inTransaction ? new RecordSource(isLocked: true) : new RecordSource(static::OUTSIDE, readFrom: $from)];
+        }
+
+        if ($read === null) {
+            return [new RecordSource];
+        }
+
+        if (in_array('sharedLock', $this->calledMethods($record), true)) {
+            return [new RecordSource(static::SHARED, readFrom: $from)];
+        }
+
+        $origin = $this->origin($record);
+
+        $class = $origin instanceof StaticCall && $origin->class instanceof Name ? $origin->class->toString() : null;
+
+        if ($from !== null || ($class !== null && $this->isModel($class))) {
+            return [new RecordSource(sprintf(static::UNLOCKED, $variable ?? $from, $read), readFrom: $from)];
+        }
+
+        return $this->variableName($origin) === null
+            ? [new RecordSource]
+            : $this->sources($scope, $origin, $inTransaction, $variable, $seen);
     }
 
     /**
@@ -420,22 +362,20 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the name of the read that ends the chain of calls and returns a record, or null when it ends in no read.
-     *
-     * Only such a read of the model's row is a copy: a record created through the model, and a query or relation that writes in one statement, are none.
+     * Get the name of the read that ends the chain of calls and returns a record or a list of them, or null when it ends in no read.
      */
     protected function readCall(Expr $value): ?string
     {
         $last = $this->chain($value)[0] ?? null;
         $name = $last === null ? null : $this->methodName($last);
 
-        return in_array($name, [...static::READS, ...$this->lockHelpers], true) ? $name : null;
+        return in_array($name, [...static::READS, ...$this->lockHelpers, 'get'], true) ? $name : null;
     }
 
     /**
      * Get the name of the model the chain re-reads.
      *
-     * @param  array<int, string>  $names
+     * @param  array<int|string, string>  $names
      */
     protected function readFrom(Expr $value, array $names): ?string
     {
@@ -504,7 +444,7 @@ class NoUnlockedWrites extends Check
     /**
      * Get the name of the model the expression names, such as in $holiday->id.
      *
-     * @param  array<int, string>  $names
+     * @param  array<int|string, string>  $names
      */
     protected function namedIn(Expr $expr, array $names): ?string
     {

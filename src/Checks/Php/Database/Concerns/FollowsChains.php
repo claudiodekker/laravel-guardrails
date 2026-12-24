@@ -3,6 +3,7 @@
 namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns;
 
 use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
@@ -58,6 +59,16 @@ trait FollowsChains
         }
 
         return $expr;
+    }
+
+    /**
+     * Follow fluent model calls and array keys back to the model or list they start from.
+     */
+    protected function pickedFrom(Expr $expr): Expr
+    {
+        $expr = $this->beforeFluent($expr);
+
+        return $expr instanceof ArrayDimFetch ? $this->pickedFrom($expr->var) : $expr;
     }
 
     /**

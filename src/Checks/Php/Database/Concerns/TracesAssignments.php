@@ -32,7 +32,6 @@ use PhpParser\Node\Stmt\Foreach_;
 use PhpParser\Node\Stmt\If_;
 use PhpParser\Node\Stmt\TryCatch;
 use PhpParser\Node\Stmt\While_;
-use PhpParser\NodeFinder;
 
 /**
  * @internal
@@ -98,7 +97,7 @@ trait TracesAssignments
     {
         $assignments = [];
 
-        foreach ($this->bodyNodes($method->stmts ?? []) as $node) {
+        foreach ($this->nodesIn($method) as $node) {
             if ($this->isAssignment($node) && $this->binds($node->var, $variable)) {
                 $assignments[] = [$node, $node->expr];
             }
@@ -150,7 +149,7 @@ trait TracesAssignments
             return false;
         }
 
-        foreach ((new NodeFinder)->find($method->stmts ?? [], fn (Node $node): bool => true) as $node) {
+        foreach ($this->nodesIn($method) as $node) {
             foreach ($this->optionalParts($node) as $part) {
                 if ($this->isWithin($assignment, $part) && ! $this->isWithin($write, $part)) {
                     return false;
@@ -166,7 +165,7 @@ trait TracesAssignments
      */
     protected function isRepeated(ClassMethod $method, Node $assignment, Expr $write): bool
     {
-        foreach ((new NodeFinder)->find($method->stmts ?? [], $this->isLoop(...)) as $loop) {
+        foreach (array_filter($this->nodesIn($method), $this->isLoop(...)) as $loop) {
             if ($this->isWithin($assignment, [$loop]) && $this->isWithin($write, [$loop])) {
                 return true;
             }

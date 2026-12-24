@@ -84,6 +84,25 @@ function projectWith(array $files): string
 }
 
 /**
+ * Get the app's file of an Action or a controller, which imports the models and DB, holding the given class.
+ */
+function appFile(string $namespace, string $class): string
+{
+    return <<<PHP
+        <?php
+
+        namespace {$namespace};
+
+        use App\Actions\TranslateHoliday;
+        use ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models\Holiday;
+        use Illuminate\Support\Facades\Cache;
+        use Illuminate\Support\Facades\DB;
+
+        {$class}
+        PHP;
+}
+
+/**
  * Describe an installed package that provides the given checks and presets, as installed.json lists it.
  *
  * @param  list<string>  $checks

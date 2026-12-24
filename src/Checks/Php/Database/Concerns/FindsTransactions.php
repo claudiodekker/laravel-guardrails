@@ -24,13 +24,25 @@ use PhpParser\NodeFinder;
 trait FindsTransactions
 {
     /**
+     * The method walked last, whose nodes are kept since they are read many times in a row.
+     */
+    protected ?ClassMethod $walked = null;
+
+    /**
+     * The nodes in the body of the method walked last.
+     *
+     * @var list<Node>
+     */
+    protected array $nodes = [];
+
+    /**
      * Determine if the node sits inside a call to transaction().
      */
     protected function isInTransaction(ClassMethod $method, Expr $node): bool
     {
         $finder = new NodeFinder;
 
-        foreach ($this->calls($method->stmts ?? []) as $call) {
+        foreach ($this->calls($method) as $call) {
             if ($this->isTransaction($call) && $finder->findFirst($call, fn (Node $found): bool => $found === $node) !== null) {
                 return true;
             }
@@ -148,7 +160,7 @@ trait FindsTransactions
     {
         $names = [];
 
-        foreach ($this->calls($method->stmts ?? []) as $call) {
+        foreach ($this->calls($method) as $call) {
             if (! $this->isOwnCall($call)) {
                 continue;
             }
@@ -176,22 +188,36 @@ trait FindsTransactions
     }
 
     /**
-     * Get the method calls among the nodes and inside them, in the order they are written.
+     * Get the method calls in the method, in the order they are written.
      *
-     * @param  array<Node>  $nodes
      * @return list<MethodCall|NullsafeMethodCall|StaticCall>
      */
-    protected function calls(array $nodes): array
+    protected function calls(ClassMethod $method): array
     {
         $calls = [];
 
-        foreach ($this->bodyNodes($nodes) as $call) {
+        foreach ($this->nodesIn($method) as $call) {
             if ($call instanceof CallLike && $this->isMethodCall($call)) {
                 $calls[] = $call;
             }
         }
 
         return $calls;
+    }
+
+    /**
+     * Get every node in the method's body.
+     *
+     * @return list<Node>
+     */
+    protected function nodesIn(ClassMethod $method): array
+    {
+        if ($this->walked !== $method) {
+            $this->walked = $method;
+            $this->nodes = $this->bodyNodes($method->stmts ?? []);
+        }
+
+        return $this->nodes;
     }
 
     /**
