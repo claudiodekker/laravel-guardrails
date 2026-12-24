@@ -95,6 +95,7 @@ it('passes a write through a model that is on no related record', function (stri
     'an update on a relation' => '$holiday->items()->update($attributes)',
     'a property no relation backs' => '$holiday->season->save()',
     'a property the model does not declare' => '$holiday->mood->save()',
+    'a property an accessor backs' => '$holiday->label->save()',
 ]);
 
 it('passes an item pushed on a collection, which saves nothing', function (string $body) {

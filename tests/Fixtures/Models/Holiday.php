@@ -3,6 +3,7 @@
 namespace ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models;
 
 use ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models\Concerns\HasOwner;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -72,6 +73,14 @@ class Holiday extends Model
     public function lockedTranslation(): HolidayTranslation
     {
         return $this->translations()->lockForUpdate()->firstOrFail();
+    }
+
+    /**
+     * Get the label.
+     */
+    protected function label(): Attribute
+    {
+        return Attribute::get(fn () => $this->owner->name);
     }
 
     /**
