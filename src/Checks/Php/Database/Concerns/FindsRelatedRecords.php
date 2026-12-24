@@ -144,16 +144,16 @@ trait FindsRelatedRecords
 
         // We will count a method that is still being read as returning none, so
         // two methods that return the record of each other end the search. A
-        // no found on the way is not kept, as it may rest on that guess.
+        // no may rest on that guess, so a yes drops every no kept so far.
         $this->openMethods[] = $key;
         $isRelated = $this->returnsReached($method);
         array_pop($this->openMethods);
 
-        if ($isRelated || $this->openMethods === []) {
-            $this->relatedMethods[$key] = $isRelated;
+        if ($isRelated) {
+            $this->relatedMethods = array_filter($this->relatedMethods);
         }
 
-        return $isRelated;
+        return $this->relatedMethods[$key] = $isRelated;
     }
 
     /**

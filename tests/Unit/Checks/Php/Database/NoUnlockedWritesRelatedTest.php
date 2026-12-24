@@ -142,6 +142,43 @@ it('judges two methods of a model that return each other\'s record alike, whiche
     'the one reading the relation last' => ['otherTranslation', 'firstTranslation'],
 ]);
 
+it('answers within seconds for a model whose methods call each other along many paths', function () {
+    $methods = array_map(
+        fn (int $number) => sprintf('public function pick%d(): Holiday { return $this->pick%d() ?? $this->pick%d(); }', $number, $number + 1, $number + 2),
+        range(1, 26),
+    );
+
+    $files = [
+        'app/Actions/EditHoliday.php' => appFile('App\Actions', <<<'PHP'
+            class EditHoliday
+            {
+                public function handle(Holiday $holiday): void
+                {
+                    $holiday->pick1()->save();
+                }
+            }
+            PHP),
+        'app/Models/Holiday.php' => sprintf(<<<'PHP'
+            <?php
+
+            namespace ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models;
+
+            class Holiday extends \Illuminate\Database\Eloquent\Model
+            {
+                %s
+                public function pick27(): Holiday { return $this->pick1(); }
+                public function pick28(): Holiday { return new Holiday; }
+            }
+            PHP, implode("\n", $methods)),
+    ];
+
+    $startedAt = microtime(true);
+    $lines = fileIn($files, 'app/Actions/EditHoliday.php')->lines(new NoUnlockedWrites);
+
+    expect($lines)->toBe([])
+        ->and(microtime(true) - $startedAt)->toBeLessThan(5);
+});
+
 it('reads a model from the project being judged before the file Composer loads', function () {
     $check = new NoUnlockedWrites;
 
