@@ -332,6 +332,5 @@ it('passes a write on a property not typed as a model, though it is assigned the
 
 it('explains that a model on a property is checked', function () {
     expect((new NoUnlockedWrites)->explanation())
-        ->toContain('a job\'s $this->holiday')
-        ->toContain('A model handed to another class is not seen.');
+        ->toContain('a job\'s $this->holiday');
 });

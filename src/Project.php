@@ -124,6 +124,28 @@ class Project
     }
 
     /**
+     * Get the contents of the files at the given paths, reading the ones not read yet at once.
+     *
+     * @internal
+     *
+     * @param  list<string>  $paths
+     * @return array<string, string>
+     *
+     * @throws RuntimeException
+     */
+    public function contentsOf(array $paths): array
+    {
+        $listed = array_intersect_key(array_fill_keys($paths, true), $this->known());
+        $unread = array_keys(array_diff_key($listed, $this->contents));
+
+        if ($unread !== []) {
+            $this->contents += $this->source->readAll($unread);
+        }
+
+        return array_intersect_key($this->contents, $listed);
+    }
+
+    /**
      * Get the paths of the files that match the pattern, from the project root, with a wildcard matching within one folder name.
      *
      * @return list<string>

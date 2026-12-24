@@ -4,6 +4,8 @@ use ClaudioDekker\LaravelGuardrails\Catalog;
 use ClaudioDekker\LaravelGuardrails\Command;
 use ClaudioDekker\LaravelGuardrails\ConfigurationFile;
 use ClaudioDekker\LaravelGuardrails\InstallCommand;
+use ClaudioDekker\LaravelGuardrails\Kind;
+use ClaudioDekker\LaravelGuardrails\Testing\TestFile;
 use Laravel\Prompts\Prompt;
 use Mockery\MockInterface;
 use PhpParser\Node;
@@ -84,6 +86,16 @@ function projectWith(array $files): string
 }
 
 /**
+ * Get the file at the path from a project folder holding the given files by their relative paths.
+ *
+ * @param  array<string, string>  $files
+ */
+function fileIn(array $files, string $path): TestFile
+{
+    return TestFile::of(Kind::SOURCE, $path, $files[$path])->in(projectWith($files));
+}
+
+/**
  * Get the app's file of an Action or a controller, which imports the models and DB, holding the given class.
  */
 function appFile(string $namespace, string $class): string
@@ -100,6 +112,43 @@ function appFile(string $namespace, string $class): string
 
         {$class}
         PHP;
+}
+
+/**
+ * Get the file of an Action that saves the holiday it is handed and takes no lock.
+ */
+function translateHoliday(): string
+{
+    return appFile('App\Actions', <<<'PHP'
+        class TranslateHoliday
+        {
+            public function handle(Holiday $holiday, array $texts = []): void
+            {
+                $holiday->fill($texts)->save();
+            }        }
+        PHP);
+}
+
+/**
+ * Get the file of an Action that hands TranslateHoliday the given value, with a locked copy at hand, inside a transaction.
+ */
+function updateHoliday(string $handed = '$locked'): string
+{
+    return appFile('App\Actions', <<<PHP
+        class UpdateHoliday
+        {
+            public function __construct(protected TranslateHoliday \$translateHoliday) {}
+
+            public function handle(Holiday \$holiday, array \$texts): void
+            {
+                DB::transaction(function () use (\$holiday, \$texts) {
+                    \$locked = Holiday::query()->whereKey(\$holiday->id)->lockForUpdate()->firstOrFail();
+
+                    \$this->translateHoliday->handle({$handed}, \$texts);
+                });
+            }
+        }
+        PHP);
 }
 
 /**

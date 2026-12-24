@@ -87,6 +87,11 @@ class NoUnlockedWrites extends Check
     protected const RELATED = 'Re-read [$%s] with lockForUpdate() inside DB::transaction() and reach the record through that copy, so its lock protects the record.';
 
     /**
+     * The message for handing an unlocked model to a method that saves it, naming the method and the copy to hand it.
+     */
+    protected const HANDED_OVER = 'Hand %1$s %2$s re-read with lockForUpdate() inside DB::transaction(): %1$s takes no lock of its own.';
+
+    /**
      * The message for a write on a locked copy outside a transaction.
      */
     protected const OUTSIDE = 'Move the locked re-read and the write inside DB::transaction(): outside one, the lock is released as soon as the read returns.';
@@ -119,7 +124,7 @@ class NoUnlockedWrites extends Check
      */
     public function explanation(): string
     {
-        return 'A model a method is handed, such as a route-bound $holiday or a job\'s $this->holiday, was read without a lock, so two requests can both write a stale copy. This flags a public method that writes it, or an unlocked copy, and a locked copy written outside DB::transaction(). A related record follows its model\'s lock. A model handed to another class is not seen. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']).';
+        return 'A model a method is handed, such as a route-bound $holiday or a job\'s $this->holiday, was read without a lock, so two requests can both write a stale copy. This flags a public method that writes it, or an unlocked copy, and a locked copy written outside DB::transaction(). A related record follows its model\'s lock. Once a caller hands over a locked copy, each call is judged instead. A value it cannot follow passes: list a file with only such callers in allowing(). Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']).';
     }
 
     /**
@@ -139,6 +144,10 @@ class NoUnlockedWrites extends Check
      */
     protected function violations(File $file): array
     {
+        if ($this->classes?->project !== $file->project) {
+            $this->classes = new SourceClasses($file->project);
+        }
+
         $violations = [];
 
         foreach ($file->findInstanceOf(ClassLike::class) as $class) {
@@ -164,8 +173,8 @@ class NoUnlockedWrites extends Check
         }
 
         foreach ($this->handovers($scope) as [$call, $argument, $callee, $position]) {
-            if ($callee->saves[$position] ??= $this->saves($callee, $position)) {
-                $violations[] = $this->violationAt($scope, $call, $argument);
+            if (($callee->saves[$position] ??= $this->saves($callee, $position)) && $this->isJudgedAtCaller($callee, $position)) {
+                $violations[] = $this->violationAt($scope, $call, $argument, $callee);
             }
         }
 
@@ -175,14 +184,16 @@ class NoUnlockedWrites extends Check
     /**
      * Get the violation of a write whose record may not be locked, or null when it is safe.
      */
-    protected function violationAt(MethodScope $scope, Expr $write, Expr $target): ?Violation
+    protected function violationAt(MethodScope $scope, Expr $write, Expr $target, ?MethodScope $callee = null): ?Violation
     {
+        $isHandedOver = $callee !== null && $callee->method->isPublic();
+
         foreach ($this->sources($scope, $target, $this->runsInTransaction($scope, $write)) as $source) {
-            if ($source->message === null || ! $this->isJudgedHere($scope, $source)) {
+            if ($source->message === null || ! $this->isJudgedHere($scope, $source, $isHandedOver)) {
                 continue;
             }
 
-            return Violation::at($write, $source->message);
+            return Violation::at($write, $isHandedOver ? $this->handedOverMessage($callee, $target) : $source->message);
         }
 
         return null;
@@ -191,13 +202,28 @@ class NoUnlockedWrites extends Check
     /**
      * Determine if the unlocked source is judged in the method, and not at its callers.
      */
-    protected function isJudgedHere(MethodScope $scope, RecordSource $source): bool
+    protected function isJudgedHere(MethodScope $scope, RecordSource $source, bool $isHandedOver): bool
     {
         if ($source->handed === null) {
-            return $source->readFrom !== null;
+            return $isHandedOver || $source->readFrom !== null;
         }
 
-        return $scope->method->isPublic() || $this->isPropertyName($source->handed);
+        $position = array_search($source->handed, $scope->names, true);
+
+        return $this->isPropertyName($source->handed)
+            || ! is_int($position)
+            || ! $this->isJudgedAtCaller($scope, $position);
+    }
+
+    /**
+     * Get the message for handing an unlocked model to a method that saves it.
+     */
+    protected function handedOverMessage(MethodScope $callee, Expr $target): string
+    {
+        $variable = $this->variableName($target);
+        $copy = $variable === null ? 'a copy' : "a copy of [\${$variable}]";
+
+        return sprintf(static::HANDED_OVER, $callee->label(), $copy);
     }
 
     /**
@@ -319,7 +345,10 @@ class NoUnlockedWrites extends Check
         $read = $this->readCall($record);
         $from = in_array($read, [null, 'get'], true) ? null : $this->readFrom($record, $scope->names);
 
-        if ($this->isLocked($record) || ($read !== null && $this->isReadUnderLock($scope->method, $record))) {
+        if ($this->isLocked($record)
+            || ($read !== null && $this->isReadUnderLock($scope->method, $record))
+            || $this->isLockedList($scope->method, $record)
+        ) {
             return [$inTransaction ? new RecordSource(isLocked: true) : new RecordSource(static::OUTSIDE, readFrom: $from)];
         }
 
@@ -427,6 +456,39 @@ class NoUnlockedWrites extends Check
                 if (! $this->isReadUnderLock($method, $outcome, [...$seen, $origin])) {
                     return false;
                 }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Determine if the value is a list of locked records, such as a locked collection keyed again.
+     *
+     * @param  list<Expr>  $seen
+     */
+    protected function isLockedList(ClassMethod $method, Expr $list, array $seen = []): bool
+    {
+        $calls = $this->calledMethods($list);
+
+        if (array_intersect($calls, static::READS) !== []) {
+            return false;
+        }
+
+        if ($this->isLocked($list)) {
+            return in_array('get', $calls, true);
+        }
+
+        $origin = $this->origin($list);
+        $variable = $this->variableName($origin);
+
+        if ($variable === null || in_array($origin, $seen, true)) {
+            return $variable !== null;
+        }
+
+        foreach ($this->valuesAt($method, $origin, $variable) as $value) {
+            if ($value === null || ! $this->isLockedList($method, $value, [...$seen, $origin])) {
+                return false;
             }
         }
 

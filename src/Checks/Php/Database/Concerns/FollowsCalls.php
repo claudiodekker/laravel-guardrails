@@ -3,10 +3,13 @@
 namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns;
 
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\MethodScope;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\SourceClasses;
 use Closure;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\CallLike;
+use PhpParser\Node\Expr\ClassConstFetch;
+use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Name;
@@ -20,6 +23,11 @@ use WeakMap;
  */
 trait FollowsCalls
 {
+    /**
+     * The classes of the project being judged.
+     */
+    protected ?SourceClasses $classes = null;
+
     /**
      * The scopes of each class read so far.
      *
@@ -80,7 +88,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get each model the method hands to a private or protected method of its class, with the call, that method and the position of its parameter.
+     * Get each model the method hands to another method, with the call, that method and the position of its parameter.
      *
      * @return list<array{CallLike, Expr, MethodScope, int}>
      */
@@ -88,13 +96,7 @@ trait FollowsCalls
     {
         $handovers = [];
 
-        foreach ($this->calls($scope->method) as $call) {
-            $callee = $this->isOwnCall($call) ? $this->scopeOf($scope->class, $this->methodName($call)) : null;
-
-            if ($callee === null || $callee->method->isPublic()) {
-                continue;
-            }
-
+        foreach ($this->resolvedCalls($scope) as [$call, $callee]) {
             foreach ($this->modelParameters($callee->method) as $position => $name) {
                 $argument = $this->argument($call, $position, $name);
 
@@ -129,7 +131,10 @@ trait FollowsCalls
         }
 
         foreach ($this->handovers($scope) as [, $argument, $callee, $handedPosition]) {
-            if ($this->isHandedAt($scope, $argument, $position) && $this->saves($callee, $handedPosition, $visited)) {
+            if ($this->isHandedAt($scope, $argument, $position)
+                && $this->saves($callee, $handedPosition, $visited)
+                && $this->isJudgedAtCaller($callee, $handedPosition)
+            ) {
                 return $visited[$key] = true;
             }
         }
@@ -149,6 +154,176 @@ trait FollowsCalls
         }
 
         return false;
+    }
+
+    /**
+     * Determine if the model at the position is judged where the method is called.
+     */
+    protected function isJudgedAtCaller(MethodScope $scope, int $position): bool
+    {
+        return ! $scope->method->isPublic() || $scope->excused[$position] ??= $this->isExcused($scope, $position);
+    }
+
+    /**
+     * Determine if a caller hands the method a locked copy at the position.
+     *
+     * @param  array<string, bool>  $visited  the answers so far, so methods that call each other in a circle end the search
+     */
+    protected function isExcused(MethodScope $scope, int $position, array &$visited = []): bool
+    {
+        $key = spl_object_id($scope)."#{$position}";
+
+        if (isset($visited[$key])) {
+            return $visited[$key];
+        }
+
+        $visited[$key] = false;
+
+        foreach ($this->callers($scope) as [$caller, $call]) {
+            $argument = $this->argument($call, $position, $scope->names[$position]);
+
+            if ($argument !== null && $this->handsLocked($caller, $call, $argument, $visited)) {
+                return $visited[$key] = true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if the argument is a copy locked by the caller, or by a caller of its own.
+     *
+     * @param  array<string, bool>  $visited
+     */
+    protected function handsLocked(MethodScope $caller, CallLike $call, Expr $argument, array &$visited): bool
+    {
+        $isLocked = false;
+
+        foreach ($this->sources($caller, $argument, $this->runsInTransaction($caller, $call)) as $source) {
+            if ($source->message === null) {
+                $isLocked = $isLocked || $source->isLocked;
+
+                continue;
+            }
+
+            $position = array_search($source->handed, $caller->names, true);
+
+            if (! is_int($position) || ! $this->isExcused($caller, $position, $visited)) {
+                return false;
+            }
+
+            $isLocked = true;
+        }
+
+        return $isLocked;
+    }
+
+    /**
+     * Get each call that reaches the method, with the method making it.
+     *
+     * @return list<array{MethodScope, CallLike}>
+     */
+    protected function callers(MethodScope $scope): array
+    {
+        if ($scope->callers !== null) {
+            return $scope->callers;
+        }
+
+        $scope->callers = [];
+
+        foreach ($scope->method->isPublic() ? $this->classesReaching($scope) : [$scope->class] as $class) {
+            foreach ($this->scopes($class) as $caller) {
+                foreach ($this->resolvedCalls($caller) as [$call, $callee]) {
+                    if ($callee->is($scope)) {
+                        $scope->callers[] = [$caller, $call];
+                    }
+                }
+            }
+        }
+
+        return $scope->callers;
+    }
+
+    /**
+     * Get the classes in the files that name the method's class, or a class that inherits the method from it.
+     *
+     * @return list<ClassLike>
+     */
+    protected function classesReaching(MethodScope $scope): array
+    {
+        if ($scope->className === '') {
+            return [$scope->class];
+        }
+
+        $names = [$scope->className];
+        $classes = [];
+
+        for ($index = 0; isset($names[$index]); $index++) {
+            foreach ($this->classes?->naming($names[$index]) ?? [] as $class) {
+                $classes[spl_object_id($class)] = $class;
+
+                if (in_array(strtolower($names[$index]), array_map(strtolower(...), $this->ancestors($class)), true)) {
+                    $names = array_values(array_unique([...$names, (string) $class->namespacedName?->toString()]));
+                }
+            }
+        }
+
+        return $classes === [] ? [$scope->class] : array_values($classes);
+    }
+
+    /**
+     * Get the calls in the method that hand something to a method of the project, with that method.
+     *
+     * @return list<array{CallLike, MethodScope}>
+     */
+    protected function resolvedCalls(MethodScope $scope): array
+    {
+        if ($scope->calls !== null) {
+            return $scope->calls;
+        }
+
+        $scope->calls = [];
+
+        foreach ($this->nodesIn($scope->method) as $call) {
+            $callee = $call instanceof CallLike && $call->getRawArgs() !== [] ? $this->callee($scope, $call) : null;
+
+            if ($callee !== null) {
+                $scope->calls[] = [$call, $callee];
+            }
+        }
+
+        return $scope->calls;
+    }
+
+    /**
+     * Get the project's method the call reaches, or null when it cannot be followed.
+     */
+    protected function callee(MethodScope $scope, CallLike $call): ?MethodScope
+    {
+        $isInvoked = $call instanceof FuncCall && $call->name instanceof Expr;
+
+        if (! $isInvoked && ! $this->isMethodCall($call)) {
+            return null;
+        }
+
+        $method = $isInvoked ? '__invoke' : $this->methodName($call);
+        $own = ! $isInvoked && $this->isOwnCall($call) ? $this->scopeOf($scope->class, $method) : null;
+
+        if ($own !== null) {
+            return $own;
+        }
+
+        $receiver = match (true) {
+            $isInvoked => $call->name,
+            $call instanceof StaticCall => $call->class,
+            default => $call->var,
+        };
+
+        $class = $receiver instanceof Expr ? $this->classOf($scope, $receiver) : $this->classNamed($scope, $receiver);
+        $declaring = $class === null ? null : $this->declaringClass($class, $method, fn (string $name) => $this->classes?->find($name));
+        $callee = $declaring === null ? null : $this->scopeOf($declaring, $method);
+
+        return $callee?->method->isPublic() ? $callee : null;
     }
 
     /**
@@ -250,7 +425,26 @@ trait FollowsCalls
             return $expr->class instanceof Name ? $this->classNamed($scope, $expr->class) : null;
         }
 
+        if ($expr instanceof FuncCall) {
+            return $this->resolvedClass($expr);
+        }
+
         return $this->readClass($scope, $expr, $seen);
+    }
+
+    /**
+     * Get the name of the class app() or resolve() takes from the container.
+     */
+    protected function resolvedClass(FuncCall $call): ?string
+    {
+        if (! $call->name instanceof Name || ! in_array($call->name->toLowerString(), ['app', 'resolve'], true)) {
+            return null;
+        }
+
+        $argument = $call->getRawArgs()[0] ?? null;
+        $class = $argument instanceof Arg ? $argument->value : null;
+
+        return $class instanceof ClassConstFetch && $class->class instanceof Name ? $class->class->toString() : null;
     }
 
     /**
