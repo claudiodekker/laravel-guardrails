@@ -92,3 +92,34 @@ it('fails a write outside a transaction on a model picked out of a locked collec
         ['line' => 15, 'message' => 'Move the locked re-read and the write inside DB::transaction(): outside one, the lock is released as soon as the read returns.'],
     ]);
 });
+
+it('judges a pick from a locked query built in many optional steps within seconds', function () {
+    $steps = str_repeat('if ($attributes) { $query = $query->where("open", true); } ', 14);
+
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/SwapHolidays.php', <<<PHP
+        <?php
+
+        namespace App\Actions;
+
+        use ClaudioDekker\LaravelGuardrails\Tests\Support\Models\Holiday;
+        use Illuminate\Support\Facades\DB;
+
+        class SwapHolidays
+        {
+            public function handle(Holiday \$holiday, array \$attributes): void
+            {
+                DB::transaction(function () use (\$holiday, \$attributes) {
+                    \$query = Holiday::query()->lockForUpdate();
+                    {$steps}
+
+                    \$query->find(\$holiday->id)->update(\$attributes);
+                });
+            }
+        }
+        PHP);
+
+    $startedAt = microtime(true);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([])
+        ->and(microtime(true) - $startedAt)->toBeLessThan(5);
+});

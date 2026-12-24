@@ -451,9 +451,9 @@ class NoUnlockedWrites extends Check
     /**
      * Determine if the read locks its row, itself or through the variable it reads from.
      *
-     * @param  list<Expr>  $seen  the variables already looked into, so one assigned from itself in a loop is left to its other values
+     * @param  list<Expr>  $seen  the variables already looked into, each judged once
      */
-    protected function isReadUnderLock(ClassMethod $method, Expr $read, array $seen = []): bool
+    protected function isReadUnderLock(ClassMethod $method, Expr $read, array &$seen = []): bool
     {
         if ($this->isLocked($read)) {
             return true;
@@ -470,6 +470,8 @@ class NoUnlockedWrites extends Check
             return $variable !== null;
         }
 
+        $seen[] = $origin;
+
         foreach ($this->valuesAt($method, $origin, $variable) as $value) {
             $outcomes = $value === null ? [] : $this->outcomes($value);
 
@@ -478,7 +480,7 @@ class NoUnlockedWrites extends Check
             }
 
             foreach ($outcomes as $outcome) {
-                if (! $this->isReadUnderLock($method, $outcome, [...$seen, $origin])) {
+                if (! $this->isReadUnderLock($method, $outcome, $seen)) {
                     return false;
                 }
             }
@@ -492,11 +494,11 @@ class NoUnlockedWrites extends Check
      *
      * @param  list<Expr>  $seen
      */
-    protected function isLockedList(ClassMethod $method, Expr $list, array $seen = []): bool
+    protected function isLockedList(ClassMethod $method, Expr $list, array &$seen = []): bool
     {
         $calls = $this->calledMethods($list);
 
-        if (array_intersect($calls, static::READS) !== []) {
+        if (array_intersect($calls, [...static::READS, ...static::MIXES]) !== []) {
             return false;
         }
 
@@ -511,8 +513,10 @@ class NoUnlockedWrites extends Check
             return $variable !== null;
         }
 
+        $seen[] = $origin;
+
         foreach ($this->valuesAt($method, $origin, $variable) as $value) {
-            if ($value === null || ! $this->isLockedList($method, $value, [...$seen, $origin])) {
+            if ($value === null || ! $this->isLockedList($method, $value, $seen)) {
                 return false;
             }
         }
