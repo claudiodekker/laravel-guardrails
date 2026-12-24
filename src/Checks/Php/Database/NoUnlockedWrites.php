@@ -73,6 +73,11 @@ class NoUnlockedWrites extends Check
     protected const LOCKS = ['lock', 'lockForUpdate'];
 
     /**
+     * The methods that may bring in records a lock on the first ones does not cover.
+     */
+    protected const MIXES = ['concat', 'map', 'merge', 'newQuery', 'push', 'union'];
+
+    /**
      * The message for a write on a handed model, naming its variable or property.
      */
     protected const HANDED = 'Re-read [$%s] with lockForUpdate() inside DB::transaction() and write that copy. If the work calls an outside service, guard it with Cache::lock() instead, so no row stays locked during the call.';
@@ -452,6 +457,10 @@ class NoUnlockedWrites extends Check
     {
         if ($this->isLocked($read)) {
             return true;
+        }
+
+        if (array_intersect($this->calledMethods($read), static::MIXES) !== []) {
+            return false;
         }
 
         $origin = $this->origin($read);

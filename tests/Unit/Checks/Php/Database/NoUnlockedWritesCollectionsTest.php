@@ -63,6 +63,7 @@ it('fails a write on a model picked out of records that may not be locked', func
 })->with([
     'no lock' => '$holidays = Holiday::query()->get(); $target = $holidays->firstWhere("id", $holiday->id);',
     'a lock in one branch' => '$holidays = Holiday::query()->get(); if ($force) { $holidays = Holiday::query()->lockForUpdate()->get(); } $target = $holidays->firstWhere("id", $holiday->id);',
+    'unlocked records mixed into locked ones' => '$locked = Holiday::query()->lockForUpdate()->get(); $target = $locked->merge(Holiday::query()->get())->firstWhere("id", $holiday->id);',
     'a variable that starts from itself' => '$holidays = $holidays->values(); $target = $holidays->firstWhere("id", $holiday->id);',
 ]);
 
