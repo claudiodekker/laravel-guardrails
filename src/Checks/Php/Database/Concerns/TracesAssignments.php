@@ -75,7 +75,7 @@ trait TracesAssignments
     /**
      * Get the assignments to the variable that may reach the write, with their values, in the order they are written.
      *
-     * An assignment reaches the write when it starts before it, or follows it in a loop around both.
+     * An assignment reaches the write when it ends before it, or a loop around both runs it again.
      *
      * @return list<array{Node, Expr}>
      */
@@ -83,7 +83,7 @@ trait TracesAssignments
     {
         return array_values(array_filter(
             $this->assignments($method, $variable),
-            fn (array $assignment): bool => $assignment[0]->getStartFilePos() < $write->getStartFilePos() || $this->isRepeated($method, $assignment[0], $write),
+            fn (array $assignment): bool => ($assignment[0]->getStartFilePos() < $write->getStartFilePos() && ! $this->isWithin($write, [$assignment[0]])) || $this->isRepeated($method, $assignment[0], $write),
         ));
     }
 

@@ -31,6 +31,7 @@ it('passes a write on a model picked out of locked records', function (string $r
     'firstWhere() on a locked collection' => '$locked = Holiday::query()->whereKey([$other->id, $holiday->id])->lockForUpdate()->get(); $target = $locked->firstWhere("id", $holiday->id);',
     'find() on a locked collection keyed on the way' => '$locked = Holiday::query()->lockForUpdate()->get()->keyBy("id"); $target = $locked->find($holiday->id);',
     'a pick through a second variable' => '$locked = Holiday::query()->lockForUpdate()->get(); $open = $locked->where("open", true); $target = $open->firstWhere("id", $holiday->id);',
+    'a locked collection reassigned from itself' => '$locked = Holiday::query()->lockForUpdate()->get(); $locked = $locked->keyBy("id"); $target = $locked->find($holiday->id);',
     'find() on a locked query' => '$query = Holiday::query()->lockForUpdate(); $target = $query->find($holiday->id);',
 ]);
 

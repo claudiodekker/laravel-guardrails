@@ -461,7 +461,7 @@ class NoUnlockedWrites extends Check
     /**
      * Determine if the read locks its row, itself or through the variable it reads from.
      *
-     * @param  list<Expr>  $seen  the variables already looked into, so one assigned from itself ends the search
+     * @param  list<Expr>  $seen  the variables already looked into, so one assigned from itself in a loop is left to its other values
      */
     protected function isReadUnderLock(ClassMethod $method, Expr $read, array $seen = []): bool
     {
@@ -473,7 +473,7 @@ class NoUnlockedWrites extends Check
         $variable = $this->variableName($origin);
 
         if ($variable === null || in_array($origin, $seen, true)) {
-            return false;
+            return $variable !== null;
         }
 
         foreach ($this->valuesAt($method, $origin, $variable) as $value) {
