@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Catch unlocked saves that go through another class or a property ([#25](https://github.com/claudiodekker/laravel-guardrails/pull/25))
+
 
 ## [v1.6.0](https://github.com/claudiodekker/laravel-guardrails/releases/tag/v1.6.0) - 2026-12-17
 
