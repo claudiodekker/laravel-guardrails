@@ -39,6 +39,13 @@ trait FindsRelatedRecords
     protected array $relatedMethods = [];
 
     /**
+     * The model methods in the middle of being read.
+     *
+     * @var list<string>
+     */
+    protected array $openMethods = [];
+
+    /**
      * Get the sources of a related record.
      *
      * @param  list<Expr>  $seen
@@ -139,19 +146,33 @@ trait FindsRelatedRecords
 
         $key = strtolower("{$method->className}::{$name}");
 
-        if (isset($this->relatedMethods[$key])) {
-            return $this->relatedMethods[$key];
+        if (isset($this->relatedMethods[$key]) || in_array($key, $this->openMethods, true)) {
+            return $this->relatedMethods[$key] ?? false;
         }
 
-        // We will take the method as one that returns no related record till
-        // its body is read, so two methods that return the record of each
-        // other end the search here instead of going around in circles.
-        $this->relatedMethods[$key] = false;
+        // We will count a method that is still being read as returning none, so
+        // two methods that return the record of each other end the search. A
+        // no found on the way is not kept, as it may rest on that guess.
+        $this->openMethods[] = $key;
+        $isRelated = $this->returnsReached($method);
+        array_pop($this->openMethods);
 
+        if ($isRelated || $this->openMethods === []) {
+            $this->relatedMethods[$key] = $isRelated;
+        }
+
+        return $isRelated;
+    }
+
+    /**
+     * Determine if the method returns a record reached through $this.
+     */
+    protected function returnsReached(MethodScope $method): bool
+    {
         foreach ($this->returnedBy($method->method) as $returned) {
             foreach ($this->sources($method, $returned, inTransaction: true) as $source) {
                 if ($source->handed === 'this' || $source->readFrom === 'this') {
-                    return $this->relatedMethods[$key] = true;
+                    return true;
                 }
             }
         }

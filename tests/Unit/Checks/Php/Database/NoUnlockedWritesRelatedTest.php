@@ -122,6 +122,24 @@ it('passes an item pushed on a collection, which saves nothing', function (strin
     'a relation in a helper' => '$this->add($holiday, $item)',
 ]);
 
+it('judges two methods of a model that return each other\'s record alike, whichever is read first', function (string $first, string $last) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/EditHoliday.php', appFile('App\Actions', <<<PHP
+        class EditHoliday
+        {
+            public function handle(Holiday \$holiday): void
+            {
+                \$holiday->{$first}()->save();
+                \$holiday->{$last}()->save();
+            }
+        }
+        PHP));
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([14, 15]);
+})->with([
+    'the one reading the relation first' => ['firstTranslation', 'otherTranslation'],
+    'the one reading the relation last' => ['otherTranslation', 'firstTranslation'],
+]);
+
 it('reads a model from the project being judged before the file Composer loads', function () {
     $check = new NoUnlockedWrites;
 
