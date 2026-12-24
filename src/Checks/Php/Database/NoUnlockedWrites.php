@@ -3,6 +3,7 @@
 namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database;
 
 use ClaudioDekker\LaravelGuardrails\Check;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsHandedProperties;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsModels;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTouches;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTransactions;
@@ -31,12 +32,14 @@ use PhpParser\Node\NullableType;
 use PhpParser\Node\Param;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Property;
 
 /**
  * @api
  */
 class NoUnlockedWrites extends Check
 {
+    use FindsHandedProperties;
     use FindsModels;
     use FindsTouches;
     use FindsTransactions;
@@ -108,7 +111,7 @@ class NoUnlockedWrites extends Check
      */
     public function explanation(): string
     {
-        return 'A model a method is handed, such as a route-bound $holiday, was read without a lock, so two requests at once can both write a stale copy. This flags a public method that writes such a model, or a copy read without lockForUpdate() or lock(), itself or through a method of its class, and a locked copy written outside DB::transaction(). Each failure names its fix. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']). A model on a property or handed to another class is not seen.';
+        return 'A model a method is handed, such as a route-bound $holiday, was read without a lock, so two requests at once can both write a stale copy. This flags a public method that writes such a model, or a copy read without lockForUpdate() or lock(), itself or through a method of its class, and a locked copy written outside DB::transaction(). Each failure names its fix. Name the app\'s own lock methods as in new NoUnlockedWrites(lockHelpers: [\'lockedCopy\']). A model on a property, such as a job\'s $this->holiday, is checked too. A model handed to another class is not seen.';
     }
 
     /**
@@ -122,7 +125,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get a violation at each unlocked write in a method that was handed a model.
+     * Get a violation at each unlocked write on a model a method or its class was handed.
      *
      * @return list<Violation>
      */
@@ -131,7 +134,7 @@ class NoUnlockedWrites extends Check
         $violations = [];
 
         foreach ($file->findInstanceOf(ClassLike::class) as $class) {
-            array_push($violations, ...$this->violationsIn($class->getMethods()));
+            array_push($violations, ...$this->violationsIn($class->getMethods(), $this->handedProperties($class)));
         }
 
         return $violations;
@@ -141,16 +144,17 @@ class NoUnlockedWrites extends Check
      * Get a violation at each unlocked write in the methods of one class.
      *
      * @param  list<ClassMethod>  $methods
+     * @param  list<string>  $properties
      * @return list<Violation>
      */
-    protected function violationsIn(array $methods): array
+    protected function violationsIn(array $methods, array $properties): array
     {
         $writers = $this->writingPositions($methods);
         $helpers = $this->helpersInTransaction($methods);
         $violations = [];
 
         foreach ($methods as $method) {
-            $names = $this->modelParameters($method);
+            $names = [...$this->modelParameters($method), ...$properties];
             $calledInTransaction = in_array($method->name->toString(), $helpers, true);
 
             if ($names === []) {
@@ -288,7 +292,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the message for a write on a model a public method was handed, or on a copy of it not re-read under a lock inside a transaction.
+     * Get the message for a write on a model a public method or a property was handed, or on a copy of it not re-read under a lock inside a transaction.
      *
      * A non-public method's handed model is judged where the class calls it. Null means the write is safe.
      *
@@ -300,6 +304,10 @@ class NoUnlockedWrites extends Check
 
         if ($variable === null) {
             return $this->copyMessage($method, [$target], $names, $inTransaction);
+        }
+
+        if ($this->isPropertyName($variable) && ! in_array($variable, $names, true)) {
+            return null;
         }
 
         foreach ($this->valuesAt($method, $write, $variable) as $value) {
@@ -316,17 +324,15 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the message for a write on the variable's value as the method was handed it.
+     * Get the message for a write on the variable's value as the method was handed it, or on the property's as the class was.
      *
      * @param  array<int, string>  $names
      */
     protected function handedMessage(ClassMethod $method, string $variable, array $names): ?string
     {
-        if (! $method->isPublic() || ! in_array($variable, $names, true)) {
-            return null;
-        }
+        $isJudgedHere = $method->isPublic() || $this->isPropertyName($variable);
 
-        return sprintf(static::HANDED, $variable);
+        return $isJudgedHere && in_array($variable, $names, true) ? sprintf(static::HANDED, $variable) : null;
     }
 
     /**
@@ -496,21 +502,22 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the name of the named variable the expression is, or reads a property or method of, such as $holiday->id.
+     * Get the name of the named variable or property the expression is, or reads a property or method of, such as $holiday->id.
      *
      * @param  array<int, string>  $names
      */
     protected function namedIn(Expr $expr, array $names): ?string
     {
-        if ($expr instanceof MethodCall
-            || $expr instanceof NullsafeMethodCall
-            || $expr instanceof NullsafePropertyFetch
-            || $expr instanceof PropertyFetch
-        ) {
-            $expr = $expr->var;
-        }
-
         $variable = $this->variableName($expr);
+
+        if ($variable === null
+            && ($expr instanceof MethodCall
+                || $expr instanceof NullsafeMethodCall
+                || $expr instanceof NullsafePropertyFetch
+                || $expr instanceof PropertyFetch)
+        ) {
+            $variable = $this->variableName($expr->var);
+        }
 
         return in_array($variable, $names, true) ? $variable : null;
     }
@@ -526,11 +533,11 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the parameter's type is an Eloquent model.
+     * Determine if the parameter's or property's type is an Eloquent model.
      */
-    protected function isModelTyped(Param $param): bool
+    protected function isModelTyped(Param|Property $declaration): bool
     {
-        $type = $param->type instanceof NullableType ? $param->type->type : $param->type;
+        $type = $declaration->type instanceof NullableType ? $declaration->type->type : $declaration->type;
 
         return $type instanceof Name && $this->isModel($type->toString());
     }

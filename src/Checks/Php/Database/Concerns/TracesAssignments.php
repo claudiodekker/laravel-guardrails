@@ -16,8 +16,10 @@ use PhpParser\Node\Expr\BinaryOp\LogicalOr;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\List_;
 use PhpParser\Node\Expr\Match_;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\MatchArm;
 use PhpParser\Node\Stmt\Case_;
 use PhpParser\Node\Stmt\Catch_;
@@ -37,6 +39,11 @@ use PhpParser\NodeFinder;
  */
 trait TracesAssignments
 {
+    /**
+     * What the name of a property of $this starts with, as in this->holiday.
+     */
+    protected const PROPERTY = 'this->';
+
     /**
      * Get the values the variable may hold at the write, with null for the value it held when the method began.
      *
@@ -217,10 +224,25 @@ trait TracesAssignments
     }
 
     /**
-     * Get the name of the variable the expression is, or null when it is no variable with a fixed name.
+     * Get the name of the variable or property of $this the expression is, such as holiday or this->holiday, or null when it is neither or has no fixed name.
      */
     protected function variableName(Expr $expr): ?string
     {
+        if ($expr instanceof PropertyFetch
+            && $expr->name instanceof Identifier
+            && $this->variableName($expr->var) === 'this'
+        ) {
+            return static::PROPERTY.$expr->name->toString();
+        }
+
         return $expr instanceof Variable && is_string($expr->name) ? $expr->name : null;
+    }
+
+    /**
+     * Determine if the name is that of a property of $this.
+     */
+    protected function isPropertyName(string $name): bool
+    {
+        return str_starts_with($name, static::PROPERTY);
     }
 }
