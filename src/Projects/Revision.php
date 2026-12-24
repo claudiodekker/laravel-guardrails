@@ -56,7 +56,7 @@ class Revision
     }
 
     /**
-     * Get the contents of the files at the given paths, by path, from one git process.
+     * Get the contents of several files at once.
      *
      * @param  list<string>  $paths
      * @return array<string, string>

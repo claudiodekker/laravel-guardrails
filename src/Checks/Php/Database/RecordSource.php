@@ -8,8 +8,9 @@ namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database;
 class RecordSource
 {
     /**
-     * Create the source of a record, with the message for one no lock protects, which is none for a created record or one the check cannot follow.
+     * Create the source of a record.
      *
+     * @param  string|null  $message  the fix when no lock protects it, or null when it is safe or cannot be followed
      * @param  string|null  $handed  the handed model it is, or is reached through
      * @param  string|null  $readFrom  the handed model it was read again from
      */

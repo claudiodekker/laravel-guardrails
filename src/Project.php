@@ -124,7 +124,7 @@ class Project
     }
 
     /**
-     * Get the contents of the files at the given paths, reading the ones not read yet at once.
+     * Get the contents of several files at once.
      *
      * @internal
      *

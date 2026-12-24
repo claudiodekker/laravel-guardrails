@@ -40,9 +40,9 @@ class MethodScope
     public array $excused = [];
 
     /**
-     * Create the scope of a method, with the names that hold a model it was handed.
+     * Create the scope of a method.
      *
-     * @param  array<int|string, string>  $names  the model parameters by their position, and the properties
+     * @param  array<int|string, string>  $names  the names that hold a handed model: the parameters by position, and the properties
      */
     public function __construct(
         public readonly string $className,
@@ -59,7 +59,7 @@ class MethodScope
      */
     public function label(): string
     {
-        return basename(str_replace('\\', '/', $this->className))."::{$this->method->name}()";
+        return "{$this->class->name}::{$this->method->name}()";
     }
 
     /**

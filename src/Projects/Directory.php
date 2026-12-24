@@ -72,7 +72,7 @@ class Directory
     }
 
     /**
-     * Get the contents of the files at the given paths, by path.
+     * Get the contents of several files.
      *
      * @param  list<string>  $paths
      * @return array<string, string>

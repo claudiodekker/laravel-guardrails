@@ -14,8 +14,6 @@ use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\Stmt\ClassLike;
-use PhpParser\Node\Stmt\ClassMethod;
-use PhpParser\Node\Stmt\Return_;
 
 /**
  * @internal
@@ -28,21 +26,21 @@ trait FindsRelatedRecords
     protected const RELATIONS = 'Illuminate\\Database\\Eloquent\\Relations\\';
 
     /**
-     * The declaration of each model, and of its parents and traits, looked up for its methods, by its name in lowercase.
+     * The declarations of the models, their parents and traits, by lowercase class name.
      *
      * @var array<string, ClassLike|null>
      */
     protected array $modelClasses = [];
 
     /**
-     * Whether each model method looked up so far returns a record it reaches through its model, by its class and name.
+     * Whether each model method returns a related record, by its class and name.
      *
      * @var array<string, bool>
      */
     protected array $relatedMethods = [];
 
     /**
-     * Get the sources of a record reached through a parent, which are the parent's.
+     * Get the sources of a related record.
      *
      * @param  list<Expr>  $seen
      * @return list<RecordSource>
@@ -58,7 +56,7 @@ trait FindsRelatedRecords
     }
 
     /**
-     * Get the model the record is reached through, or null when it is no related record or takes a lock of its own.
+     * Get the model the record is reached through.
      */
     protected function relatedParent(MethodScope $scope, Expr $record): ?Expr
     {
@@ -124,7 +122,7 @@ trait FindsRelatedRecords
     }
 
     /**
-     * Determine if the model's method returns a record it reaches through the model.
+     * Determine if the model's method returns a related record.
      */
     protected function returnsRelated(MethodScope $scope, Expr $model, string $name): bool
     {
@@ -164,7 +162,7 @@ trait FindsRelatedRecords
     }
 
     /**
-     * Get the scope of the model's method, in which $this is the handed model.
+     * Get the scope of the model's method.
      */
     protected function modelMethod(MethodScope $scope, Expr $model, string $name): ?MethodScope
     {
@@ -179,23 +177,5 @@ trait FindsRelatedRecords
         $method = $declaring?->getMethod($name);
 
         return $declaring === null || $method === null ? null : new MethodScope($class, $declaring, $method, ['this']);
-    }
-
-    /**
-     * Get the values the method returns.
-     *
-     * @return list<Expr>
-     */
-    protected function returnedBy(ClassMethod $method): array
-    {
-        $values = [];
-
-        foreach ($this->nodesIn($method) as $node) {
-            if ($node instanceof Return_ && $node->expr !== null) {
-                $values[] = $node->expr;
-            }
-        }
-
-        return $values;
     }
 }

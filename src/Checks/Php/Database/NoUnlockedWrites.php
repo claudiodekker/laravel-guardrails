@@ -182,7 +182,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the violation of a write whose record may not be locked, or null when it is safe.
+     * Get the violation of an unlocked write.
      */
     protected function violationAt(MethodScope $scope, Expr $write, Expr $target, ?MethodScope $callee = null): ?Violation
     {
@@ -200,7 +200,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the unlocked source is judged in the method, and not at its callers.
+     * Determine if the source is judged in the method.
      */
     protected function isJudgedHere(MethodScope $scope, RecordSource $source, bool $isHandedOver): bool
     {
@@ -210,13 +210,11 @@ class NoUnlockedWrites extends Check
 
         $position = array_search($source->handed, $scope->names, true);
 
-        return $this->isPropertyName($source->handed)
-            || ! is_int($position)
-            || ! $this->isJudgedAtCaller($scope, $position);
+        return ! is_int($position) || ! $this->isJudgedAtCaller($scope, $position);
     }
 
     /**
-     * Get the message for handing an unlocked model to a method that saves it.
+     * Get the message for handing over an unlocked model.
      */
     protected function handedOverMessage(MethodScope $callee, Expr $target): string
     {
@@ -227,7 +225,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get each call in the method that writes a record, with the record.
+     * Get each write in the method, with its record.
      *
      * @return list<array{Expr, Expr}>
      */
@@ -249,7 +247,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the sources of the records the value may be.
+     * Get the sources of the value.
      *
      * @param  list<Expr>  $seen  the expressions already followed, so a variable assigned from itself ends the search
      * @return list<RecordSource>
@@ -266,7 +264,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the sources of the records one outcome may be.
+     * Get the sources of one outcome.
      *
      * A copy a transaction returns is judged as written outside it, since its lock ends with that transaction.
      *
@@ -305,7 +303,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the sources of the records a variable or property may hold.
+     * Get the sources of a variable or property.
      *
      * @param  list<Expr>  $seen
      * @return list<RecordSource>
@@ -333,7 +331,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the sources of the records a chain of calls returns.
+     * Get the sources of a chain of calls.
      *
      * Only a read of a row is a copy: a record created through a model, and a query that writes in one statement, are none.
      *
@@ -374,7 +372,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the values the expression may take: each branch of a ternary, a ?? or a match, each item of an array, the value of an assignment, or else the expression itself.
+     * Get each value the expression may take.
      *
      * @return list<Expr>
      */
@@ -391,7 +389,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the name of the read that ends the chain of calls and returns a record or a list of them, or null when it ends in no read.
+     * Get the name of the read ending the chain.
      */
     protected function readCall(Expr $value): ?string
     {
@@ -463,7 +461,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the value is a list of locked records, such as a locked collection keyed again.
+     * Determine if the value is a list of locked records.
      *
      * @param  list<Expr>  $seen
      */

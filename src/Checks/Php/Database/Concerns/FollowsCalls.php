@@ -88,7 +88,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get each model the method hands to another method, with the call, that method and the position of its parameter.
+     * Get each model the method hands to another.
      *
      * @return list<array{CallLike, Expr, MethodScope, int}>
      */
@@ -110,7 +110,7 @@ trait FollowsCalls
     }
 
     /**
-     * Determine if the method saves the model at the position as it was handed it, directly or through another method.
+     * Determine if the method saves the handed model.
      *
      * @param  array<string, bool>  $visited  the answers so far, so methods that call each other in a circle end the search
      */
@@ -143,7 +143,7 @@ trait FollowsCalls
     }
 
     /**
-     * Determine if the value may be the model the method was handed at the position, or be reached through it.
+     * Determine if the value may be the handed model.
      */
     protected function isHandedAt(MethodScope $scope, Expr $value, int $position): bool
     {
@@ -157,7 +157,7 @@ trait FollowsCalls
     }
 
     /**
-     * Determine if the model at the position is judged where the method is called.
+     * Determine if the model is judged at the callers.
      */
     protected function isJudgedAtCaller(MethodScope $scope, int $position): bool
     {
@@ -165,7 +165,7 @@ trait FollowsCalls
     }
 
     /**
-     * Determine if a caller hands the method a locked copy at the position.
+     * Determine if a caller hands over a locked copy.
      *
      * @param  array<string, bool>  $visited  the answers so far, so methods that call each other in a circle end the search
      */
@@ -191,7 +191,7 @@ trait FollowsCalls
     }
 
     /**
-     * Determine if the argument is a copy locked by the caller, or by a caller of its own.
+     * Determine if the argument is a locked copy.
      *
      * @param  array<string, bool>  $visited
      */
@@ -219,7 +219,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get each call that reaches the method, with the method making it.
+     * Get each call that reaches the method.
      *
      * @return list<array{MethodScope, CallLike}>
      */
@@ -245,7 +245,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the classes in the files that name the method's class, or a class that inherits the method from it.
+     * Get the classes that may call the method.
      *
      * @return list<ClassLike>
      */
@@ -272,7 +272,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the calls in the method that hand something to a method of the project, with that method.
+     * Get the calls to methods of the project.
      *
      * @return list<array{CallLike, MethodScope}>
      */
@@ -296,7 +296,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the project's method the call reaches, or null when it cannot be followed.
+     * Get the project's method the call reaches.
      */
     protected function callee(MethodScope $scope, CallLike $call): ?MethodScope
     {
@@ -327,7 +327,7 @@ trait FollowsCalls
     }
 
     /**
-     * Find the class that declares the method: the given one, or a trait or parent it takes the method from.
+     * Find the class that declares the method.
      *
      * @param  Closure(string): ?ClassLike  $find
      * @param  list<ClassLike>  $seen
@@ -356,7 +356,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the names of the traits the class uses and of the class it extends.
+     * Get the names of the class's traits and parent.
      *
      * @return list<string>
      */
@@ -394,7 +394,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the name of the class the expression holds an object of, or null when it cannot tell.
+     * Get the class of the object the expression holds.
      *
      * @param  list<Expr>  $seen
      */
@@ -433,7 +433,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the name of the class app() or resolve() takes from the container.
+     * Get the class the container resolves.
      */
     protected function resolvedClass(FuncCall $call): ?string
     {
@@ -448,7 +448,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the name of the model a chain of calls reads.
+     * Get the model a chain of calls reads.
      *
      * @param  list<Expr>  $seen
      */
@@ -471,7 +471,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the name of the class the parameter or property is typed as.
+     * Get the class a parameter or property holds.
      */
     protected function declaredClass(MethodScope $scope, string $name): ?string
     {
@@ -497,7 +497,7 @@ trait FollowsCalls
     }
 
     /**
-     * Get the full name of the class the name stands for, which for self and static is the scope's own.
+     * Get the full name of the class.
      */
     protected function classNamed(MethodScope $scope, Name $name): string
     {

@@ -125,7 +125,8 @@ function translateHoliday(): string
             public function handle(Holiday $holiday, array $texts = []): void
             {
                 $holiday->fill($texts)->save();
-            }        }
+            }
+        }
         PHP);
 }
 

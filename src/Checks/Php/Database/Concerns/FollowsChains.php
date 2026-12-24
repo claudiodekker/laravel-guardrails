@@ -62,7 +62,7 @@ trait FollowsChains
     }
 
     /**
-     * Follow fluent model calls and array keys back to the model or list they start from.
+     * Follow the value back to its model or list.
      */
     protected function pickedFrom(Expr $expr): Expr
     {

@@ -73,15 +73,21 @@ trait FindsTransactions
             return [$callback->expr];
         }
 
-        if (! $callback instanceof Closure) {
-            return [];
-        }
+        return $callback instanceof Closure ? $this->returnedBy($callback) : [];
+    }
 
+    /**
+     * Get the values the function returns.
+     *
+     * @return list<Expr>
+     */
+    protected function returnedBy(ClassMethod|Closure $function): array
+    {
         $values = [];
 
-        foreach ((new NodeFinder)->findInstanceOf($callback->stmts, Return_::class) as $return) {
-            if ($return->expr !== null) {
-                $values[] = $return->expr;
+        foreach ($this->bodyNodes($function->stmts ?? []) as $node) {
+            if ($node instanceof Return_ && $node->expr !== null) {
+                $values[] = $node->expr;
             }
         }
 

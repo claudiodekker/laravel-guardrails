@@ -28,7 +28,7 @@ class SourceClasses
     protected array $classes = [];
 
     /**
-     * Create the finder of the classes in the project's source files.
+     * Create the finder of a project's classes.
      */
     public function __construct(public readonly Project $project)
     {
@@ -41,7 +41,7 @@ class SourceClasses
     }
 
     /**
-     * Find the class of the given name in the file named after it.
+     * Find the class in the file named after it.
      */
     public function find(string $class): ?ClassLike
     {
@@ -63,7 +63,7 @@ class SourceClasses
     }
 
     /**
-     * Get the classes in each file whose text names the class.
+     * Get the classes in files that name the class.
      *
      * @return list<ClassLike>
      */
@@ -82,7 +82,7 @@ class SourceClasses
     }
 
     /**
-     * Get the classes the file declares, or none when it does not parse.
+     * Get the classes the file declares.
      *
      * @return list<ClassLike>
      */
