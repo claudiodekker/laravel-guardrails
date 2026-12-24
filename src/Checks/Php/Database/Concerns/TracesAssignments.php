@@ -40,7 +40,7 @@ use PhpParser\NodeFinder;
 trait TracesAssignments
 {
     /**
-     * What the name of a property of $this starts with, as in this->holiday.
+     * The prefix of a property's name, as in this->holiday.
      */
     protected const PROPERTY = 'this->';
 
@@ -232,7 +232,7 @@ trait TracesAssignments
     }
 
     /**
-     * Get the name of the variable or property of $this the expression is, such as holiday or this->holiday, or null when it is neither or has no fixed name.
+     * Get the variable's or property's name, such as this->holiday.
      */
     protected function variableName(Expr $expr): ?string
     {
@@ -247,7 +247,7 @@ trait TracesAssignments
     }
 
     /**
-     * Determine if the name is that of a property of $this.
+     * Determine if the name is a property's.
      */
     protected function isPropertyName(string $name): bool
     {

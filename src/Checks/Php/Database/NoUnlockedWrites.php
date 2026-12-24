@@ -69,7 +69,7 @@ class NoUnlockedWrites extends Check
     protected const LOCKS = ['lock', 'lockForUpdate'];
 
     /**
-     * The message for a write on the model the method was handed, naming its variable.
+     * The message for a write on a handed model, naming its variable or property.
      */
     protected const HANDED = 'Re-read [$%s] with lockForUpdate() inside DB::transaction() and write that copy. If the work calls an outside service, guard it with Cache::lock() instead, so no row stays locked during the call.';
 
@@ -125,7 +125,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get a violation at each unlocked write on a model a method or its class was handed.
+     * Get a violation at each unlocked write.
      *
      * @return list<Violation>
      */
@@ -292,9 +292,9 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the message for a write on a model a public method or a property was handed, or on a copy of it not re-read under a lock inside a transaction.
+     * Get the message for a write, or null when it is safe.
      *
-     * A non-public method's handed model is judged where the class calls it. Null means the write is safe.
+     * A non-public method's handed model is judged where the class calls it.
      *
      * @param  array<int, string>  $names
      */
@@ -324,7 +324,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the message for a write on the variable's value as the method was handed it, or on the property's as the class was.
+     * Get the message for a write on a handed model.
      *
      * @param  array<int, string>  $names
      */
@@ -502,7 +502,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Get the name of the named variable or property the expression is, or reads a property or method of, such as $holiday->id.
+     * Get the name of the model the expression names, such as in $holiday->id.
      *
      * @param  array<int, string>  $names
      */
@@ -533,7 +533,7 @@ class NoUnlockedWrites extends Check
     }
 
     /**
-     * Determine if the parameter's or property's type is an Eloquent model.
+     * Determine if the declared type is an Eloquent model.
      */
     protected function isModelTyped(Param|Property $declaration): bool
     {

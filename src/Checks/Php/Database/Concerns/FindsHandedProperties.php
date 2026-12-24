@@ -12,9 +12,7 @@ use PhpParser\Node\Stmt\ClassMethod;
 trait FindsHandedProperties
 {
     /**
-     * Get the names of the properties typed as an Eloquent model that hold one the class was handed.
-     *
-     * A property nothing in the class assigns is filled from outside it, so it holds one too.
+     * Get the names of the properties holding a handed model.
      *
      * @return list<string>
      */
@@ -46,7 +44,7 @@ trait FindsHandedProperties
     }
 
     /**
-     * Determine if a method assigns the property a model it was handed, or no method assigns it at all.
+     * Determine if the property is filled from outside the class.
      *
      * @param  array<ClassMethod>  $methods
      */
@@ -68,7 +66,7 @@ trait FindsHandedProperties
     }
 
     /**
-     * Determine if the value may be a model the method was handed, as it was handed it.
+     * Determine if the value may be a handed model.
      */
     protected function mayBeHanded(ClassMethod $method, Expr $value): bool
     {
