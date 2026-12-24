@@ -86,7 +86,7 @@ trait FindsTransactions
     {
         $values = [];
 
-        foreach ($this->bodyNodes($function->stmts ?? [], withFunctions: false) as $node) {
+        foreach ($this->ownNodes($function->stmts ?? []) as $node) {
             if ($node instanceof Return_ && $node->expr !== null) {
                 $values[] = $node->expr;
             }
@@ -233,36 +233,70 @@ trait FindsTransactions
      * A class declared inside a method, such as an anonymous class, is judged as a class of its own.
      *
      * @param  array<mixed>  $nodes
-     * @param  bool  $withFunctions  whether to read the functions declared inside them too
      * @return list<Node>
      */
-    protected function bodyNodes(array $nodes, bool $withFunctions = true): array
+    protected function bodyNodes(array $nodes): array
+    {
+        return $this->nodesOutside($nodes, [ClassLike::class]);
+    }
+
+    /**
+     * Get the nodes and every node inside them, leaving out classes and functions declared inside them.
+     *
+     * @param  array<mixed>  $nodes
+     * @return list<Node>
+     */
+    protected function ownNodes(array $nodes): array
+    {
+        return $this->nodesOutside($nodes, [ClassLike::class, FunctionLike::class]);
+    }
+
+    /**
+     * Get the nodes and every node inside them, leaving out nodes of the given types.
+     *
+     * @param  array<mixed>  $nodes
+     * @param  list<class-string<Node>>  $types
+     * @return list<Node>
+     */
+    protected function nodesOutside(array $nodes, array $types): array
     {
         $found = [];
 
         foreach ($nodes as $node) {
             if (is_array($node)) {
-                array_push($found, ...$this->bodyNodes($node, $withFunctions));
+                array_push($found, ...$this->nodesOutside($node, $types));
 
                 continue;
             }
 
-            if (! $node instanceof Node || $node instanceof ClassLike) {
-                continue;
-            }
-
-            if (! $withFunctions && $node instanceof FunctionLike) {
+            if (! $node instanceof Node || $this->isOneOf($node, $types)) {
                 continue;
             }
 
             $found[] = $node;
 
             foreach ($node->getSubNodeNames() as $name) {
-                array_push($found, ...$this->bodyNodes([$node->{$name}], $withFunctions));
+                array_push($found, ...$this->nodesOutside([$node->{$name}], $types));
             }
         }
 
         return $found;
+    }
+
+    /**
+     * Determine if the node is of one of the types.
+     *
+     * @param  list<class-string<Node>>  $types
+     */
+    protected function isOneOf(Node $node, array $types): bool
+    {
+        foreach ($types as $type) {
+            if ($node instanceof $type) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
