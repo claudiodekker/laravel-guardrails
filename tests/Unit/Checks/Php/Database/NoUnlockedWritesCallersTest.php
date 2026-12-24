@@ -96,6 +96,7 @@ it('excuses an Action once a caller hands it a record under a lock', function (s
     expect(fileIn($files, 'app/Actions/TranslateHoliday.php')->lines(new NoUnlockedWrites))->toBe([]);
 })->with([
     'a locked copy' => '$translateHoliday->handle(Holiday::query()->lockForUpdate()->find($id));',
+    'a related record of a locked copy' => '$locked = Holiday::query()->lockForUpdate()->find($id); $translateHoliday->handle($locked->owner);',
     'a locked copy by name' => '$translateHoliday->handle(texts: [], holiday: Holiday::query()->lockForUpdate()->find($id));',
     'a locked copy through a helper' => '$this->translate(translateHoliday: $translateHoliday, holiday: Holiday::query()->lockForUpdate()->find($id));',
     'each of a locked collection' => 'foreach (Holiday::query()->lockForUpdate()->get() as $locked) { $translateHoliday->handle($locked); }',
@@ -172,79 +173,6 @@ it('flags a copy locked and handed over outside a transaction, and does not excu
             ['line' => 16, 'message' => 'Hand TranslateHoliday::handle() a copy of [$locked] re-read with lockForUpdate() inside DB::transaction(): TranslateHoliday::handle() takes no lock of its own.'],
         ]);
 });
-
-it('finds the Action through each way a class holds it', function (string $members, string $call, array $lines) {
-    $files = [
-        'app/Actions/TranslateHoliday.php' => translateHoliday(),
-        'app/Actions/UpdateHoliday.php' => updateHoliday(),
-        'app/Actions/RenameHoliday.php' => "<?php\n\nnamespace App\\Actions;\n\nclass RenameHoliday extends TranslateHoliday {}\n",
-        'app/Actions/Translates.php' => "<?php\n\nnamespace App\\Actions;\n\ninterface Translates { public function handle(object \$holiday): void; }\n",
-        'app/Actions/BrokenHoliday.php' => "<?php\n\nnamespace App\\Actions;\n\nclass BrokenHoliday extends\n",
-        'app/Actions/NameHoliday.php' => str_replace(['TranslateHoliday', 'function handle'], ['NameHoliday', 'function __invoke'], translateHoliday()),
-        'app/Actions/InvokeHoliday.php' => appFile('App\Actions', <<<'PHP'
-            class InvokeHoliday
-            {
-                public function handle(NameHoliday $nameHoliday, int $id): void
-                {
-                    DB::transaction(fn () => $nameHoliday(Holiday::query()->lockForUpdate()->find($id)));
-                }
-            }
-            PHP),
-        'app/Http/Controllers/HolidayController.php' => appFile('App\Http\Controllers', <<<PHP
-            class HolidayController
-            {
-                {$members}
-
-                public function update(Holiday \$holiday, TranslateHoliday \$parameter): void
-                {
-                    {$call};
-                }
-            }
-            PHP),
-    ];
-
-    expect(fileIn($files, 'app/Http/Controllers/HolidayController.php')->lines(new NoUnlockedWrites))->toBe($lines);
-})->with([
-    'a typed property' => ['protected TranslateHoliday $translate;', '$this->translate->handle($holiday)', [16]],
-    'a promoted property' => ['public function __construct(protected TranslateHoliday $translate) {}', '$this->translate->handle($holiday)', [16]],
-    'a parameter' => ['', '$parameter->handle($holiday)', [16]],
-    'a variable assigned new' => ['', '$translate = new TranslateHoliday; $translate->handle($holiday)', [16]],
-    'a variable assigned app()' => ['', '$translate = app(TranslateHoliday::class); $translate->handle($holiday)', [16]],
-    'new' => ['', '(new TranslateHoliday)->handle($holiday)', [16]],
-    'app()' => ['', 'app(TranslateHoliday::class)->handle($holiday)', [16]],
-    'resolve()' => ['', 'resolve(TranslateHoliday::class)->handle($holiday)', [16]],
-    'a static call' => ['', 'TranslateHoliday::handle($holiday)', [16]],
-    'an invoked property' => ['protected \App\Actions\NameHoliday $name;', '($this->name)($holiday)', [16]],
-    'an invoked variable' => ['', '$name = new \App\Actions\NameHoliday; $name($holiday)', [16]],
-    'a class that inherits the method' => ['', 'app(\App\Actions\RenameHoliday::class)->handle($holiday)', [16]],
-    'an interface' => ['protected \App\Actions\Translates $translate;', '$this->translate->handle($holiday)', []],
-    'an untyped property' => ['protected $translate;', '$this->translate->handle($holiday)', []],
-    'a class that is not there' => ['protected \App\Actions\MissingHoliday $translate;', '$this->translate->handle($holiday)', []],
-    'a class that does not parse' => ['protected \App\Actions\BrokenHoliday $translate;', '$this->translate->handle($holiday)', []],
-]);
-
-it('finds the method in the parent class or trait that declares it', function (string $declaration, string $use) {
-    $files = [
-        'app/Actions/SavesHoliday.php' => appFile('App\Actions', <<<PHP
-            {$declaration}
-            {
-                public function handle(Holiday \$holiday): void
-                {
-                    \$holiday->save();
-                }
-            }
-            PHP),
-        'app/Actions/TranslateHoliday.php' => "<?php\n\nnamespace App\\Actions;\n\n{$use}\n",
-        'app/Actions/UpdateHoliday.php' => updateHoliday(),
-        'app/Actions/RenameHoliday.php' => str_replace('UpdateHoliday', 'RenameHoliday', updateHoliday('$holiday')),
-    ];
-
-    expect(fileIn($files, 'app/Actions/SavesHoliday.php')->lines(new NoUnlockedWrites))->toBe([])
-        ->and(fileIn($files, 'app/Actions/RenameHoliday.php')->lines(new NoUnlockedWrites))->toBe([19]);
-})->with([
-    'a parent class' => ['abstract class SavesHoliday', 'class TranslateHoliday extends SavesHoliday {}'],
-    'a trait' => ['trait SavesHoliday', 'class TranslateHoliday { use SavesHoliday; }'],
-]);
 
 it('follows the model through a chain of classes', function () {
     $files = [

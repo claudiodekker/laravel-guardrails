@@ -10,6 +10,7 @@ use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTouches;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FindsTransactions;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FollowsCalls;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\FollowsChains;
+use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\ReadsDeclaredTypes;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns\TracesAssignments;
 use ClaudioDekker\LaravelGuardrails\File;
 use ClaudioDekker\LaravelGuardrails\Kind;
@@ -29,7 +30,6 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\MatchArm;
 use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
 use PhpParser\Node\Param;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\ClassMethod;
@@ -47,6 +47,7 @@ class NoUnlockedWrites extends Check
     use FindsTransactions;
     use FollowsCalls;
     use FollowsChains;
+    use ReadsDeclaredTypes;
     use TracesAssignments;
 
     /**
@@ -520,33 +521,5 @@ class NoUnlockedWrites extends Check
         }
 
         return in_array($variable, $names, true) ? $variable : null;
-    }
-
-    /**
-     * Get the names of the parameters typed as an Eloquent model.
-     *
-     * @return array<int, string>
-     */
-    protected function modelParameters(ClassMethod $method): array
-    {
-        return array_map($this->nameOf(...), array_filter($method->params, $this->isModelTyped(...)));
-    }
-
-    /**
-     * Determine if the declared type is an Eloquent model.
-     */
-    protected function isModelTyped(Param|Property $declaration): bool
-    {
-        $type = $declaration->type instanceof NullableType ? $declaration->type->type : $declaration->type;
-
-        return $type instanceof Name && $this->isModel($type->toString());
-    }
-
-    /**
-     * Get the name of the parameter's variable.
-     */
-    protected function nameOf(Param $param): string
-    {
-        return (string) $this->variableName($param->var);
     }
 }

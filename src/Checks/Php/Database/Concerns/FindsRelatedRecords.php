@@ -12,7 +12,6 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
 use PhpParser\Node\Stmt\ClassLike;
 
 /**
@@ -132,10 +131,9 @@ trait FindsRelatedRecords
             return false;
         }
 
-        $type = $method->method->returnType;
-        $type = $type instanceof NullableType ? $type->type : $type;
+        $class = $this->classTyped($method, $method->method->returnType);
 
-        if (! $type instanceof Name || ! $this->isModel($this->classNamed($method, $type))) {
+        if ($class === null || ! $this->isModel($class)) {
             return false;
         }
 

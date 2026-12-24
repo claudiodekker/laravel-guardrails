@@ -5,6 +5,7 @@ namespace ClaudioDekker\LaravelGuardrails\Checks\Php\Database\Concerns;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\MethodScope;
 use ClaudioDekker\LaravelGuardrails\Checks\Php\Database\SourceClasses;
 use Closure;
+use Generator;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\CallLike;
@@ -13,7 +14,7 @@ use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Name;
-use PhpParser\Node\NullableType;
+use PhpParser\Node\Param;
 use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\ClassLike;
 use WeakMap;
@@ -320,7 +321,7 @@ trait FollowsCalls
         };
 
         $class = $receiver instanceof Expr ? $this->classOf($scope, $receiver) : $this->classNamed($scope, $receiver);
-        $declaring = $class === null ? null : $this->declaringClass($class, $method, fn (string $name) => $this->classes?->find($name));
+        $declaring = $class === null ? null : $this->declaringClass($class, $method, $this->sourceClass(...));
         $callee = $declaring === null ? null : $this->scopeOf($declaring, $method);
 
         return $callee?->method->isPublic() ? $callee : null;
@@ -330,29 +331,44 @@ trait FollowsCalls
      * Find the class that declares the method.
      *
      * @param  Closure(string): ?ClassLike  $find
-     * @param  list<ClassLike>  $seen
      */
-    protected function declaringClass(string $class, string $method, Closure $find, array $seen = []): ?ClassLike
+    protected function declaringClass(string $class, string $method, Closure $find): ?ClassLike
     {
-        $declaration = $find($class);
-
-        if ($declaration === null || in_array($declaration, $seen, true)) {
-            return null;
-        }
-
-        if ($declaration->getMethod($method) !== null) {
-            return $declaration;
-        }
-
-        foreach ($this->ancestors($declaration) as $ancestor) {
-            $declaring = $this->declaringClass($ancestor, $method, $find, [...$seen, $declaration]);
-
-            if ($declaring !== null) {
-                return $declaring;
+        foreach ($this->lineage($find($class), $find) as $declaration) {
+            if ($declaration->getMethod($method) !== null) {
+                return $declaration;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Get the class, then its traits and parents.
+     *
+     * @param  Closure(string): ?ClassLike  $find
+     * @param  list<ClassLike>  $seen
+     * @return Generator<ClassLike>
+     */
+    protected function lineage(?ClassLike $class, Closure $find, array $seen = []): Generator
+    {
+        if ($class === null || in_array($class, $seen, true)) {
+            return;
+        }
+
+        yield $class;
+
+        foreach ($this->ancestors($class) as $ancestor) {
+            yield from $this->lineage($find($ancestor), $find, [...$seen, $class]);
+        }
+    }
+
+    /**
+     * Find the class in the project's source files.
+     */
+    protected function sourceClass(string $class): ?ClassLike
+    {
+        return $this->classes?->find($class);
     }
 
     /**
@@ -468,39 +484,5 @@ trait FollowsCalls
         }
 
         return count($calls) === 1 ? $this->classOf($scope, $first->var, $seen) : null;
-    }
-
-    /**
-     * Get the class a parameter or property holds.
-     */
-    protected function declaredClass(MethodScope $scope, string $name): ?string
-    {
-        $params = $scope->method->params;
-        $type = null;
-
-        if ($this->isPropertyName($name)) {
-            $property = substr($name, strlen(static::PROPERTY));
-            $type = $scope->class->getProperty($property)?->type;
-            $name = $property;
-            $params = array_filter($scope->class->getMethod('__construct')->params ?? [], fn ($param) => $param->isPromoted());
-        }
-
-        foreach ($params as $param) {
-            if ($this->nameOf($param) === $name) {
-                $type = $param->type;
-            }
-        }
-
-        $type = $type instanceof NullableType ? $type->type : $type;
-
-        return $type instanceof Name ? $this->classNamed($scope, $type) : null;
-    }
-
-    /**
-     * Get the full name of the class.
-     */
-    protected function classNamed(MethodScope $scope, Name $name): string
-    {
-        return in_array($name->toLowerString(), ['self', 'static'], true) ? $scope->className : $name->toString();
     }
 }
