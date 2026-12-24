@@ -78,7 +78,7 @@ trait FindsHandedProperties
 
             if ($variable !== null
                 && in_array($variable, $this->modelParameters($method), true)
-                && in_array(null, $this->valuesAt($method, $model, $variable), true)
+                && $this->isStillHanded($method, $model, $variable)
             ) {
                 return true;
             }

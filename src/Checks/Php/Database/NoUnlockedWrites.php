@@ -229,7 +229,7 @@ class NoUnlockedWrites extends Check
     protected function writesHanded(ClassMethod $method, string $variable, array $writers): bool
     {
         foreach ($this->writes($method, $writers) as [$write, $target]) {
-            if ($this->variableName($target) === $variable && in_array(null, $this->valuesAt($method, $write, $variable), true)) {
+            if ($this->variableName($target) === $variable && $this->isStillHanded($method, $write, $variable)) {
                 return true;
             }
         }

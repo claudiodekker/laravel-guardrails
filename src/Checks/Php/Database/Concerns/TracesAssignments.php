@@ -65,6 +65,14 @@ trait TracesAssignments
     }
 
     /**
+     * Determine if the variable may still hold what the method was handed.
+     */
+    protected function isStillHanded(ClassMethod $method, Expr $at, string $variable): bool
+    {
+        return in_array(null, $this->valuesAt($method, $at, $variable), true);
+    }
+
+    /**
      * Get the assignments to the variable that may reach the write, with their values, in the order they are written.
      *
      * An assignment reaches the write when it starts before it, or follows it in a loop around both.
