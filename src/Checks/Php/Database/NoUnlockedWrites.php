@@ -395,7 +395,7 @@ class NoUnlockedWrites extends Check
 
         $sources = $this->sources($scope, $origin, $inTransaction, $variable, $seen);
 
-        if (array_intersect($this->calledMethods($record), static::MIXES) === []) {
+        if (! $this->isMixed($record)) {
             return $sources;
         }
 
@@ -467,7 +467,7 @@ class NoUnlockedWrites extends Check
             return true;
         }
 
-        if (array_intersect($this->calledMethods($read), static::MIXES) !== []) {
+        if ($this->isMixed($read)) {
             return false;
         }
 
@@ -506,7 +506,7 @@ class NoUnlockedWrites extends Check
     {
         $calls = $this->calledMethods($list);
 
-        if (array_intersect($calls, [...static::READS, ...static::MIXES]) !== []) {
+        if (array_intersect($calls, static::READS) !== [] || $this->isMixed($list)) {
             return false;
         }
 
@@ -538,6 +538,14 @@ class NoUnlockedWrites extends Check
     protected function isLocked(Expr $value): bool
     {
         return array_intersect($this->calledMethods($value), [...static::LOCKS, ...$this->lockHelpers]) !== [];
+    }
+
+    /**
+     * Determine if the chain of calls mixes in other records.
+     */
+    protected function isMixed(Expr $value): bool
+    {
+        return array_intersect($this->calledMethods($value), static::MIXES) !== [];
     }
 
     /**
