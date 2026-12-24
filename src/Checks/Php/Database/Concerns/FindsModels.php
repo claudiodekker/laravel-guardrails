@@ -22,6 +22,13 @@ trait FindsModels
     protected array $models = [];
 
     /**
+     * The declarations read from the files Composer loads, by lowercase class name.
+     *
+     * @var array<string, ClassLike|null>
+     */
+    protected array $loadedClasses = [];
+
+    /**
      * Determine if the class is an Eloquent model, reading each class it extends from its file.
      *
      * No class is loaded, so a model whose code would fail to load, such as one using a trait that is missing, is still found.
@@ -54,13 +61,21 @@ trait FindsModels
      */
     protected function parentOf(string $class): ?string
     {
-        $declaration = $this->declarationOf($class);
+        $declaration = $this->modelDeclaration($class);
 
         return $declaration instanceof Class_ ? $declaration->extends?->toString() : null;
     }
 
     /**
-     * Get the declaration of the class, from its file.
+     * Find the declaration of a model, its parent or trait.
+     */
+    protected function modelDeclaration(string $class): ?ClassLike
+    {
+        return $this->sourceClass($class) ?? $this->loadedClasses[strtolower($class)] ??= $this->declarationOf($class);
+    }
+
+    /**
+     * Get the declaration of the class, from the file Composer loads.
      */
     protected function declarationOf(string $class): ?ClassLike
     {

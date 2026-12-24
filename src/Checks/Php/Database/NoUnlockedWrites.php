@@ -147,6 +147,7 @@ class NoUnlockedWrites extends Check
     {
         if ($this->classes?->project !== $file->project) {
             $this->classes = new SourceClasses($file->project);
+            $this->models = [];
             $this->relatedMethods = [];
         }
 

@@ -87,6 +87,31 @@ it('fails a write on a model whose class is declared in another case than its ty
     expect($file->lines(new NoUnlockedWrites))->toBe([11]);
 });
 
+it('looks up whether a class is a model in the project being judged before the file Composer loads', function () {
+    $check = new NoUnlockedWrites;
+
+    $lines = fn (array $models) => fileIn(['app/Actions/EditHoliday.php' => appFile('App\Actions', <<<'PHP'
+        class EditHoliday
+        {
+            public function handle(Holiday $holiday, \App\Models\Retreat $retreat): void
+            {
+                $holiday->save();
+                $retreat->save();
+            }
+        }
+        PHP), ...$models], 'app/Actions/EditHoliday.php')->lines($check);
+
+    $loaded = $lines([]);
+    $judged = $lines([
+        'app/Models/Holiday.php' => '<?php namespace ClaudioDekker\LaravelGuardrails\Tests\Fixtures\Models; class Holiday {}',
+        'app/Models/Record.php' => '<?php namespace App\Models; abstract class Record extends \Illuminate\Database\Eloquent\Model {}',
+        'app/Models/Retreat.php' => '<?php namespace App\Models; class Retreat extends Record {}',
+    ]);
+
+    expect($loaded)->toBe([14])
+        ->and($judged)->toBe([15]);
+});
+
 it('passes a write on a parameter whose class extends no model it can find', function (string $type) {
     $file = TestFile::of(Kind::SOURCE, 'app/Actions/DeleteHoliday.php', <<<PHP
         <?php

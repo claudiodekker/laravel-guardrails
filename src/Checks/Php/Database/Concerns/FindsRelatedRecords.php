@@ -12,7 +12,6 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
-use PhpParser\Node\Stmt\ClassLike;
 
 /**
  * @internal
@@ -23,13 +22,6 @@ trait FindsRelatedRecords
      * The namespace of the classes Eloquent's relation methods return.
      */
     protected const RELATIONS = 'Illuminate\\Database\\Eloquent\\Relations\\';
-
-    /**
-     * The declarations read from the files Composer loads, by lowercase class name.
-     *
-     * @var array<string, ClassLike|null>
-     */
-    protected array $loadedClasses = [];
 
     /**
      * Whether each model method returns a related record, by its class and name.
@@ -195,13 +187,5 @@ trait FindsRelatedRecords
         $method = $declaring?->getMethod($name);
 
         return $declaring === null || $method === null ? null : new MethodScope($class, $declaring, $method, ['this']);
-    }
-
-    /**
-     * Find the declaration of a model, its parent or trait.
-     */
-    protected function modelDeclaration(string $class): ?ClassLike
-    {
-        return $this->sourceClass($class) ?? $this->loadedClasses[strtolower($class)] ??= $this->declarationOf($class);
     }
 }
