@@ -72,6 +72,17 @@ class Directory
     }
 
     /**
+     * Get the contents of several files.
+     *
+     * @param  list<string>  $paths
+     * @return array<string, string>
+     */
+    public function readAll(array $paths): array
+    {
+        return array_combine($paths, array_map($this->read(...), $paths));
+    }
+
+    /**
      * Describe the file at the given path for a message, which is its path.
      */
     public function describe(string $path): string

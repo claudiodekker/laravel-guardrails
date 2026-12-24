@@ -6,6 +6,7 @@ use Composer\Autoload\ClassLoader;
 use PhpParser\Error;
 use PhpParser\Node;
 use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
@@ -19,6 +20,13 @@ trait FindsModels
      * @var array<string, bool>
      */
     protected array $models = [];
+
+    /**
+     * The declarations read from the files Composer loads, by lowercase class name.
+     *
+     * @var array<string, ClassLike|null>
+     */
+    protected array $loadedClasses = [];
 
     /**
      * Determine if the class is an Eloquent model, reading each class it extends from its file.
@@ -53,6 +61,24 @@ trait FindsModels
      */
     protected function parentOf(string $class): ?string
     {
+        $declaration = $this->modelDeclaration($class);
+
+        return $declaration instanceof Class_ ? $declaration->extends?->toString() : null;
+    }
+
+    /**
+     * Find the declaration of a model, its parent or trait.
+     */
+    protected function modelDeclaration(string $class): ?ClassLike
+    {
+        return $this->sourceClass($class) ?? $this->loadedClasses[strtolower($class)] ??= $this->declarationOf($class);
+    }
+
+    /**
+     * Get the declaration of the class, from the file Composer loads.
+     */
+    protected function declarationOf(string $class): ?ClassLike
+    {
         $path = $this->classFile($class);
 
         if ($path === null) {
@@ -61,10 +87,10 @@ trait FindsModels
 
         $declaration = (new NodeFinder)->findFirst(
             $this->statementsIn($path),
-            fn (Node $node) => $node instanceof Class_ && strcasecmp((string) $node->namespacedName?->toString(), $class) === 0,
+            fn (Node $node) => $node instanceof ClassLike && strcasecmp((string) $node->namespacedName?->toString(), $class) === 0,
         );
 
-        return $declaration instanceof Class_ ? $declaration->extends?->toString() : null;
+        return $declaration instanceof ClassLike ? $declaration : null;
     }
 
     /**

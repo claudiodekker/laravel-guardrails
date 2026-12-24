@@ -11,6 +11,7 @@ use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
@@ -24,13 +25,25 @@ use PhpParser\NodeFinder;
 trait FindsTransactions
 {
     /**
+     * The method walked last, whose nodes are kept since they are read many times in a row.
+     */
+    protected ?ClassMethod $walked = null;
+
+    /**
+     * The nodes in the body of the method walked last.
+     *
+     * @var list<Node>
+     */
+    protected array $nodes = [];
+
+    /**
      * Determine if the node sits inside a call to transaction().
      */
     protected function isInTransaction(ClassMethod $method, Expr $node): bool
     {
         $finder = new NodeFinder;
 
-        foreach ($this->calls($method->stmts ?? []) as $call) {
+        foreach ($this->calls($method) as $call) {
             if ($this->isTransaction($call) && $finder->findFirst($call, fn (Node $found): bool => $found === $node) !== null) {
                 return true;
             }
@@ -61,15 +74,22 @@ trait FindsTransactions
             return [$callback->expr];
         }
 
-        if (! $callback instanceof Closure) {
-            return [];
-        }
+        return $callback instanceof Closure ? $this->returnedIn($this->bodyNodes($callback->stmts)) : [];
+    }
 
+    /**
+     * Get the values the nodes return.
+     *
+     * @param  list<Node>  $nodes
+     * @return list<Expr>
+     */
+    protected function returnedIn(array $nodes): array
+    {
         $values = [];
 
-        foreach ((new NodeFinder)->findInstanceOf($callback->stmts, Return_::class) as $return) {
-            if ($return->expr !== null) {
-                $values[] = $return->expr;
+        foreach ($nodes as $node) {
+            if ($node instanceof Return_ && $node->expr !== null) {
+                $values[] = $node->expr;
             }
         }
 
@@ -148,7 +168,7 @@ trait FindsTransactions
     {
         $names = [];
 
-        foreach ($this->calls($method->stmts ?? []) as $call) {
+        foreach ($this->calls($method) as $call) {
             if (! $this->isOwnCall($call)) {
                 continue;
             }
@@ -176,22 +196,36 @@ trait FindsTransactions
     }
 
     /**
-     * Get the method calls among the nodes and inside them, in the order they are written.
+     * Get the method calls in the method, in the order they are written.
      *
-     * @param  array<Node>  $nodes
      * @return list<MethodCall|NullsafeMethodCall|StaticCall>
      */
-    protected function calls(array $nodes): array
+    protected function calls(ClassMethod $method): array
     {
         $calls = [];
 
-        foreach ($this->bodyNodes($nodes) as $call) {
+        foreach ($this->nodesIn($method) as $call) {
             if ($call instanceof CallLike && $this->isMethodCall($call)) {
                 $calls[] = $call;
             }
         }
 
         return $calls;
+    }
+
+    /**
+     * Get every node in the method's body.
+     *
+     * @return list<Node>
+     */
+    protected function nodesIn(ClassMethod $method): array
+    {
+        if ($this->walked !== $method) {
+            $this->walked = $method;
+            $this->nodes = $this->bodyNodes($method->stmts ?? []);
+        }
+
+        return $this->nodes;
     }
 
     /**
@@ -204,27 +238,66 @@ trait FindsTransactions
      */
     protected function bodyNodes(array $nodes): array
     {
+        return $this->nodesOutside($nodes, [ClassLike::class]);
+    }
+
+    /**
+     * Get the nodes and every node inside them, leaving out classes and functions declared inside them.
+     *
+     * @param  array<mixed>  $nodes
+     * @return list<Node>
+     */
+    protected function ownNodes(array $nodes): array
+    {
+        return $this->nodesOutside($nodes, [ClassLike::class, FunctionLike::class]);
+    }
+
+    /**
+     * Get the nodes and every node inside them, leaving out nodes of the given types.
+     *
+     * @param  array<mixed>  $nodes
+     * @param  list<class-string<Node>>  $types
+     * @return list<Node>
+     */
+    protected function nodesOutside(array $nodes, array $types): array
+    {
         $found = [];
 
         foreach ($nodes as $node) {
             if (is_array($node)) {
-                array_push($found, ...$this->bodyNodes($node));
+                array_push($found, ...$this->nodesOutside($node, $types));
 
                 continue;
             }
 
-            if (! $node instanceof Node || $node instanceof ClassLike) {
+            if (! $node instanceof Node || $this->isOneOf($node, $types)) {
                 continue;
             }
 
             $found[] = $node;
 
             foreach ($node->getSubNodeNames() as $name) {
-                array_push($found, ...$this->bodyNodes([$node->{$name}]));
+                array_push($found, ...$this->nodesOutside([$node->{$name}], $types));
             }
         }
 
         return $found;
+    }
+
+    /**
+     * Determine if the node is of one of the types.
+     *
+     * @param  list<class-string<Node>>  $types
+     */
+    protected function isOneOf(Node $node, array $types): bool
+    {
+        foreach ($types as $type) {
+            if ($node instanceof $type) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

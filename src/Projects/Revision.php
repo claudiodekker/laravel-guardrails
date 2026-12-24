@@ -2,6 +2,7 @@
 
 namespace ClaudioDekker\LaravelGuardrails\Projects;
 
+use ClaudioDekker\LaravelGuardrails\Blobs;
 use ClaudioDekker\LaravelGuardrails\Git;
 use RuntimeException;
 
@@ -52,6 +53,22 @@ class Revision
     public function read(string $path): string
     {
         return $this->git->run('show', $this->spec($path));
+    }
+
+    /**
+     * Get the contents of several files at once.
+     *
+     * @param  list<string>  $paths
+     * @return array<string, string>
+     *
+     * @throws RuntimeException
+     */
+    public function readAll(array $paths): array
+    {
+        $specs = array_map($this->spec(...), $paths);
+        $blobs = Blobs::of($this->git, $specs);
+
+        return array_combine($paths, array_map($blobs->read(...), $specs));
     }
 
     /**

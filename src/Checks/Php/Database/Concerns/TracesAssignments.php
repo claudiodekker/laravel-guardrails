@@ -16,8 +16,10 @@ use PhpParser\Node\Expr\BinaryOp\LogicalOr;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\List_;
 use PhpParser\Node\Expr\Match_;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\MatchArm;
 use PhpParser\Node\Stmt\Case_;
 use PhpParser\Node\Stmt\Catch_;
@@ -30,13 +32,17 @@ use PhpParser\Node\Stmt\Foreach_;
 use PhpParser\Node\Stmt\If_;
 use PhpParser\Node\Stmt\TryCatch;
 use PhpParser\Node\Stmt\While_;
-use PhpParser\NodeFinder;
 
 /**
  * @internal
  */
 trait TracesAssignments
 {
+    /**
+     * The prefix of a property's name, as in this->holiday.
+     */
+    protected const PROPERTY = 'this->';
+
     /**
      * Get the values the variable may hold at the write, with null for the value it held when the method began.
      *
@@ -58,9 +64,17 @@ trait TracesAssignments
     }
 
     /**
+     * Determine if the variable may still hold what the method was handed.
+     */
+    protected function isStillHanded(ClassMethod $method, Expr $at, string $variable): bool
+    {
+        return in_array(null, $this->valuesAt($method, $at, $variable), true);
+    }
+
+    /**
      * Get the assignments to the variable that may reach the write, with their values, in the order they are written.
      *
-     * An assignment reaches the write when it starts before it, or follows it in a loop around both.
+     * An assignment reaches the write when it ends before it, or a loop around both runs it again.
      *
      * @return list<array{Node, Expr}>
      */
@@ -68,7 +82,7 @@ trait TracesAssignments
     {
         return array_values(array_filter(
             $this->assignments($method, $variable),
-            fn (array $assignment): bool => $assignment[0]->getStartFilePos() < $write->getStartFilePos() || $this->isRepeated($method, $assignment[0], $write),
+            fn (array $assignment): bool => ($assignment[0]->getStartFilePos() < $write->getStartFilePos() && ! $this->isWithin($write, [$assignment[0]])) || $this->isRepeated($method, $assignment[0], $write),
         ));
     }
 
@@ -83,7 +97,7 @@ trait TracesAssignments
     {
         $assignments = [];
 
-        foreach ($this->bodyNodes($method->stmts ?? []) as $node) {
+        foreach ($this->nodesIn($method) as $node) {
             if ($this->isAssignment($node) && $this->binds($node->var, $variable)) {
                 $assignments[] = [$node, $node->expr];
             }
@@ -135,7 +149,7 @@ trait TracesAssignments
             return false;
         }
 
-        foreach ((new NodeFinder)->find($method->stmts ?? [], fn (Node $node): bool => true) as $node) {
+        foreach ($this->nodesIn($method) as $node) {
             foreach ($this->optionalParts($node) as $part) {
                 if ($this->isWithin($assignment, $part) && ! $this->isWithin($write, $part)) {
                     return false;
@@ -151,7 +165,7 @@ trait TracesAssignments
      */
     protected function isRepeated(ClassMethod $method, Node $assignment, Expr $write): bool
     {
-        foreach ((new NodeFinder)->find($method->stmts ?? [], $this->isLoop(...)) as $loop) {
+        foreach (array_filter($this->nodesIn($method), $this->isLoop(...)) as $loop) {
             if ($this->isWithin($assignment, [$loop]) && $this->isWithin($write, [$loop])) {
                 return true;
             }
@@ -217,10 +231,25 @@ trait TracesAssignments
     }
 
     /**
-     * Get the name of the variable the expression is, or null when it is no variable with a fixed name.
+     * Get the variable's or property's name, such as this->holiday.
      */
     protected function variableName(Expr $expr): ?string
     {
+        if ($expr instanceof PropertyFetch
+            && $expr->name instanceof Identifier
+            && $this->variableName($expr->var) === 'this'
+        ) {
+            return static::PROPERTY.$expr->name->toString();
+        }
+
         return $expr instanceof Variable && is_string($expr->name) ? $expr->name : null;
+    }
+
+    /**
+     * Determine if the name is a property's.
+     */
+    protected function isPropertyName(string $name): bool
+    {
+        return str_starts_with($name, static::PROPERTY);
     }
 }

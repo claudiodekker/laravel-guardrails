@@ -50,6 +50,28 @@ it('reads and lists the files of the index and of a commit, from the project fol
         ->and($head)->toBe(['<committed/>', ['packages/shop/composer.json'], ['packages/shop'], ['packages/shop/config']]);
 });
 
+it('reads several files at once as the folder and the index hold them, leaving out one the project lacks', function () {
+    $contents = ScratchRepository::using(function (ScratchRepository $repository) {
+        $repository
+            ->write('backend/app/First.php', "<?php\n\n// staged\n")
+            ->write('backend/app/Second File.php', '')
+            ->stageAll()
+            ->write('backend/app/First.php', '<?php // working');
+
+        $paths = ['app/First.php', 'app/Missing.php', 'app/Second File.php'];
+
+        return array_map(
+            fn (Project $project) => $project->contentsOf($paths),
+            [Project::inDirectory($repository->path.'/backend'), Project::atRevision(new Git($repository->path.'/backend'), ':')],
+        );
+    });
+
+    expect($contents)->toBe([
+        ['app/First.php' => '<?php // working', 'app/Second File.php' => ''],
+        ['app/First.php' => "<?php\n\n// staged\n", 'app/Second File.php' => ''],
+    ]);
+});
+
 it('lists the same files in the folder, the index and a commit: the regular files git tracks, dotfiles included', function () {
     $listings = ScratchRepository::using(function (ScratchRepository $repository) {
         $repository

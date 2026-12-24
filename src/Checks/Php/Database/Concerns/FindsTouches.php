@@ -14,7 +14,6 @@ use PhpParser\Node\Expr\PostInc;
 use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
 use PhpParser\Node\Expr\PropertyFetch;
-use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Stmt\ClassMethod;
 
 /**
@@ -36,12 +35,10 @@ trait FindsTouches
 
     /**
      * Determine if the call touches a model the method changed before it.
-     *
-     * @phpstan-assert-if-true MethodCall|NullsafeMethodCall $call
      */
-    protected function isTouchAfterChange(ClassMethod $method, MethodCall|NullsafeMethodCall|StaticCall $call): bool
+    protected function isTouchAfterChange(ClassMethod $method, MethodCall|NullsafeMethodCall $call): bool
     {
-        if ($call instanceof StaticCall || ! in_array($this->methodName($call), static::TOUCHES, true)) {
+        if (! in_array($this->methodName($call), static::TOUCHES, true)) {
             return false;
         }
 
@@ -57,7 +54,7 @@ trait FindsTouches
             return false;
         }
 
-        foreach ($this->bodyNodes($method->stmts ?? []) as $node) {
+        foreach ($this->nodesIn($method) as $node) {
             if ($node->getStartFilePos() < $call->getStartFilePos() && $this->changes($node, $variable)) {
                 return true;
             }
