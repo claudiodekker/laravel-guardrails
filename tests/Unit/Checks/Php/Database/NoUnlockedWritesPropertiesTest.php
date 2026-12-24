@@ -216,6 +216,28 @@ it('judges a declared property nothing in the class assigns by its type', functi
     'no type' => ['', []],
 ]);
 
+it('passes a write on a promoted property typed as a class that is no model', function () {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/ForgetHolidays.php', <<<'PHP'
+        <?php
+
+        namespace App\Actions;
+
+        use Illuminate\Contracts\Cache\Repository;
+
+        class ForgetHolidays
+        {
+            public function __construct(protected Repository $cache) {}
+
+            public function handle(): void
+            {
+                $this->cache->delete('holidays');
+            }
+        }
+        PHP);
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+});
+
 it('fails a write on a property a method assigns the model it was handed', function (string $method, string $assignment) {
     $file = TestFile::of(Kind::SOURCE, 'app/Livewire/EditHoliday.php', <<<PHP
         <?php
