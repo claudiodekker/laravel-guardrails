@@ -389,9 +389,17 @@ class NoUnlockedWrites extends Check
             return [new RecordSource(sprintf(static::UNLOCKED, $variable ?? $from, $read), readFrom: $from)];
         }
 
-        return $this->variableName($origin) === null
-            ? [new RecordSource]
-            : $this->sources($scope, $origin, $inTransaction, $variable, $seen);
+        if ($this->variableName($origin) === null) {
+            return [new RecordSource];
+        }
+
+        $sources = $this->sources($scope, $origin, $inTransaction, $variable, $seen);
+
+        if (array_intersect($this->calledMethods($record), static::MIXES) === []) {
+            return $sources;
+        }
+
+        return array_map(fn (RecordSource $source) => $source->isLocked ? new RecordSource : $source, $sources);
     }
 
     /**

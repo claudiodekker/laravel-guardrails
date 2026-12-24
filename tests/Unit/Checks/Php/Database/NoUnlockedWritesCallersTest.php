@@ -67,6 +67,7 @@ it('flags an Action at its own save, and not its callers, when none hands it a l
     'a caller handing over an unlocked model' => [fn () => ['app/Actions/UpdateHoliday.php' => updateHoliday('$holiday')]],
     'a caller creating the record' => [fn () => ['app/Actions/UpdateHoliday.php' => updateHoliday('Holiday::create($texts)')]],
     'a caller handing over a replica of the locked copy' => [fn () => ['app/Actions/UpdateHoliday.php' => updateHoliday('$locked->replicate()')]],
+    'a caller handing over a record a new query of the locked copy reads' => [fn () => ['app/Actions/UpdateHoliday.php' => updateHoliday('$locked->newQuery()->first()')]],
     'a caller it cannot follow' => [fn () => ['app/Actions/UpdateHoliday.php' => updateHoliday('$change->record')]],
     'a caller in a test handing over a locked copy' => [fn () => ['tests/UpdateHoliday.php' => updateHoliday()]],
     'a caller that does not parse' => [fn () => ['app/Actions/UpdateHoliday.php' => str_replace('class UpdateHoliday', 'class class', updateHoliday())]],
