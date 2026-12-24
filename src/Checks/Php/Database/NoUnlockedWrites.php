@@ -239,12 +239,27 @@ class NoUnlockedWrites extends Check
                 continue;
             }
 
-            if (in_array($this->methodName($call), static::WRITES, true) || $this->isTouchAfterChange($scope->method, $call)) {
+            if ($this->isWrite($call) || $this->isTouchAfterChange($scope->method, $call)) {
                 $writes[] = [$call, $call->var];
             }
         }
 
         return $writes;
+    }
+
+    /**
+     * Determine if the call writes the record.
+     */
+    protected function isWrite(MethodCall|NullsafeMethodCall $call): bool
+    {
+        // We will tell the push() of a collection, which saves nothing, from
+        // the push() of a model by its arguments. A collection is handed
+        // the item to add, while a model takes none and saves itself.
+        if ($this->methodName($call) === 'push') {
+            return $call->getRawArgs() === [];
+        }
+
+        return in_array($this->methodName($call), static::WRITES, true);
     }
 
     /**

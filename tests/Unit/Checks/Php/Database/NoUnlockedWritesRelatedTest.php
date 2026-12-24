@@ -42,6 +42,7 @@ it('judges a record reached through a model by the lock on that model', function
         ->and($file($lock)->lines(new NoUnlockedWrites))->toBe([]);
 })->with([
     'a relation read as a property' => '$holiday->owner->update($attributes);',
+    'a relation to one record, pushed' => '$holiday->owner->push();',
     'a relation without a return type' => '$holiday->items->first()->update($attributes);',
     'each record of a relation' => 'foreach ($holiday->items as $item) { $item->update($attributes); }',
     'each record of a queried relation' => 'foreach ($holiday->items()->get() as $item) { $item->update($attributes); }',
@@ -94,6 +95,31 @@ it('passes a write through a model that is on no related record', function (stri
     'an update on a relation' => '$holiday->items()->update($attributes)',
     'a property no relation backs' => '$holiday->season->save()',
     'a property the model does not declare' => '$holiday->mood->save()',
+]);
+
+it('passes an item pushed on a collection, which saves nothing', function (string $body) {
+    $file = TestFile::of(Kind::SOURCE, 'app/Actions/EditHoliday.php', appFile('App\Actions', <<<PHP
+        class EditHoliday
+        {
+            public function handle(Holiday \$holiday, object \$item): void
+            {
+                {$body};
+            }
+
+            private function add(Holiday \$holiday, object \$item): void
+            {
+                \$holiday->items->push(\$item);
+            }
+        }
+        PHP));
+
+    expect($file->lines(new NoUnlockedWrites))->toBe([]);
+})->with([
+    'a relation' => '$holiday->translations->push($item)',
+    'a relation without a return type' => '$holiday->items->push($item)',
+    'a relation in a variable' => '$items = $holiday->items; $items->push($item)',
+    'a relation queried and read' => '$holiday->items()->get()->push($item)',
+    'a relation in a helper' => '$this->add($holiday, $item)',
 ]);
 
 it('flags a related record saved in a helper where the class hands over the unlocked model', function () {
